@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Billflow | Billing workspace</title>
+    <link rel="stylesheet" href="/product.css">
+    <script src="/product.js" defer></script>
+</head>
+<body>
+<div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#" data-page="overview" aria-label="Billflow overview">
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" role="presentation"><path d="M5 5.5h8.2a5.3 5.3 0 1 1 0 10.6H9.8M5 5.5v13M5 12h8" /></svg>
+            </span>
+            <span>billflow</span>
+        </a>
+
+        <button class="workspace-switcher" type="button" data-not-implemented>
+            <span class="workspace-avatar">W</span>
+            <span class="workspace-copy"><strong>Workspace</strong><small>Preview mode</small></span>
+            <span class="switcher-chevron" aria-hidden="true">⌄</span>
+        </button>
+
+        <nav class="navigation" id="navigation" aria-label="Main navigation"></nav>
+
+        <div class="sidebar-bottom">
+            <button class="help-link" type="button" data-not-implemented>
+                <span aria-hidden="true">?</span> Help & support
+            </button>
+            <div class="user-card">
+                <span class="user-avatar">U</span>
+                <span class="user-copy"><strong>Workspace user</strong><small>Not signed in</small></span>
+                <button class="user-menu" type="button" id="openSignIn" aria-label="Sign in">↗</button>
+            </div>
+        </div>
+    </aside>
+
+    <div class="main-shell">
+        <header class="topbar">
+            <button class="icon-button mobile-menu" id="menuToggle" type="button"
+                    aria-label="Open navigation" aria-expanded="false">☰</button>
+            <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong id="currentSection">Overview</strong></div>
+            <div class="topbar-actions">
+                <button class="icon-button notification-button" type="button" data-not-implemented aria-label="Notifications">♧</button>
+                <span class="topbar-divider"></span>
+                <button class="sign-in-button" id="openSignInTop" type="button">Sign in</button>
+            </div>
+        </header>
+
+        <main class="content" id="content" tabindex="-1"></main>
+        <footer class="footer"><span>Billflow</span><span>Multi-tenant billing workspace</span></footer>
+    </div>
+</div>
+
+<dialog class="sign-in-dialog" id="signInDialog" aria-labelledby="signInTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close sign-in dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Account access</span>
+        <h2 id="signInTitle">Sign in to Billflow</h2>
+        <p>Use your workspace slug and account credentials.</p>
+    </div>
+    <form id="signInForm" class="sign-in-form">
+        <label for="tenantSlug">Workspace slug</label>
+        <input id="tenantSlug" name="tenantSlug" autocomplete="organization" required>
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <p class="form-message" id="signInMessage" role="status" aria-live="polite"></p>
+        <button class="button button-primary button-wide" id="signInSubmit" type="submit">Sign in</button>
+        <p class="form-footnote">Credential verification is available. Secure sessions are not available yet.</p>
+    </form>
+</dialog>
+</body>
+</html>
