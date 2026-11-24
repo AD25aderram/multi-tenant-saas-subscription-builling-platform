@@ -25,21 +25,28 @@ complete in the service layer before building HTTP controllers.
   eventually be populated from the authenticated user's security context.
 - [ ] Scope tenant-owned lookups by the current tenant ID; do not trust a
   tenant ID supplied by a client.
-- [ ] Define common business exceptions and transaction boundaries.
+- [x] Define common business exceptions and transaction boundaries.
 - [ ] Decide which operations need locking or idempotency protection.
+
+Signup uses a single database transaction and relies on the database's unique
+tenant-slug constraint rather than an application lock. The initial operation
+does not call Stripe; its Stripe account ID must be provisioned beforehand.
+Stripe account provisioning needs its own idempotency key before it is added to
+the signup flow.
 
 **Complete when:** service-level tests prove a tenant cannot read or modify
 another tenant's records.
 
 ### 2. Identity and tenant registration (`AuthService`)
 
-- [ ] Register a tenant, its first `TENANT_ADMIN` user, the `UserRole` link,
+- [x] Register a tenant, its first `TENANT_ADMIN` user, the `UserRole` link,
   and a `NOT_STARTED` tenant payment account.
-- [ ] Hash passwords; implement login, refresh-token rotation/revocation, and
-  password-reset flows.
+- [x] Hash passwords.
+- [ ] Implement login, refresh-token rotation/revocation, and password-reset
+  flows.
 - [ ] Make external Stripe account creation retryable. Do not keep a database
   transaction open while waiting for Stripe network calls.
-- [ ] Audit sensitive registration and identity operations.
+- [x] Audit sensitive registration and identity operations.
 
 **Complete when:** registration and token flows have tests for invalid,
 expired, revoked, and reused tokens.
