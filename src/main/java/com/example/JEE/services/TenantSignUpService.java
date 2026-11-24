@@ -16,6 +16,11 @@ import com.example.JEE.entity.UserRoleId;
 import com.example.JEE.services.exception.BusinessConflictException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
+import java.time.DateTimeException;
+import java.time.ZoneId;
+import java.util.Currency;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +30,8 @@ import com.example.JEE.dto.TenantSignUpResult;
 @Service
 public class TenantSignUpService {
     private static final String TENANT_ADMIN_ROLE = "TENANT_ADMIN";
+    private static final Pattern SLUG_PATTERN = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final TenantDao tenantDao;
     private final AppUserDao appUserDao;
@@ -54,7 +61,8 @@ public class TenantSignUpService {
     @Transactional
     public TenantSignUpResult signUp(TenantSignUpRequest request) {
         validate(request);
-        if (tenantDao.existsBySlug(request.tenantSlug())) {
+        String slug = request.tenantSlug().trim().toLowerCase(Locale.ROOT);
+        if (tenantDao.existsBySlug(slug)) {
             throw new BusinessConflictException("A tenant with this slug already exists");
         }
 
@@ -63,17 +71,17 @@ public class TenantSignUpService {
                         "Required role is not configured: " + TENANT_ADMIN_ROLE));
 
         Tenant tenant = new Tenant();
-        tenant.setName(request.tenantName());
-        tenant.setSlug(request.tenantSlug());
-        tenant.setEmail(request.tenantEmail());
-        tenant.setCountry(request.country());
-        tenant.setCurrency(request.currency());
-        tenant.setTimezone(request.timezone());
+        tenant.setName(request.tenantName().trim());
+        tenant.setSlug(slug);
+        tenant.setEmail(request.tenantEmail().trim().toLowerCase(Locale.ROOT));
+        tenant.setCountry(request.country().trim().toUpperCase(Locale.ROOT));
+        tenant.setCurrency(request.currency().trim().toUpperCase(Locale.ROOT));
+        tenant.setTimezone(request.timezone().trim());
         tenant = tenantDao.save(tenant);
 
         AppUser admin = new AppUser();
         admin.setTenant(tenant);
-        admin.setEmail(request.adminEmail());
+        admin.setEmail(request.adminEmail().trim().toLowerCase(Locale.ROOT));
         admin.setPasswordHash(passwordEncoder.encode(request.password()));
         admin = appUserDao.save(admin);
 
@@ -87,7 +95,6 @@ public class TenantSignUpService {
 
         TenantPaymentAccount paymentAccount = new TenantPaymentAccount();
         paymentAccount.setTenant(tenant);
-        paymentAccount.setStripeAccountId(request.stripeAccountId());
         paymentAccount.setOnboardingStatus("NOT_STARTED");
         tenantPaymentAccountDao.save(paymentAccount);
 
@@ -115,7 +122,37 @@ public class TenantSignUpService {
         requireText(request.timezone(), "Timezone");
         requireText(request.adminEmail(), "Admin email");
         requireText(request.password(), "Password");
-        requireText(request.stripeAccountId(), "Stripe account ID");
+        if (request.password().length() < 8) {
+            throw new BusinessRuleViolationException("Password must be at least 8 characters");
+        }
+        requireMaxLength(request.tenantName().trim(), 150, "Tenant name");
+        requireMaxLength(request.tenantSlug().trim(), 63, "Tenant slug");
+        requireMaxLength(request.tenantEmail().trim(), 254, "Tenant email");
+        requireMaxLength(request.adminEmail().trim(), 254, "Admin email");
+        requireMaxLength(request.timezone().trim(), 50, "Timezone");
+        if (!SLUG_PATTERN.matcher(request.tenantSlug().trim().toLowerCase(Locale.ROOT)).matches()) {
+            throw new BusinessRuleViolationException(
+                    "Tenant slug may contain lowercase letters, numbers, and single hyphens");
+        }
+        if (!EMAIL_PATTERN.matcher(request.tenantEmail().trim()).matches()
+                || !EMAIL_PATTERN.matcher(request.adminEmail().trim()).matches()) {
+            throw new BusinessRuleViolationException("A valid tenant and admin email are required");
+        }
+        String country = request.country().trim();
+        if (!country.matches("[A-Za-z]{2}")) {
+            throw new BusinessRuleViolationException("Country must be a two-letter ISO code");
+        }
+        String currency = request.currency().trim().toUpperCase(Locale.ROOT);
+        try {
+            Currency.getInstance(currency);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessRuleViolationException("Currency must be a supported three-letter code");
+        }
+        try {
+            ZoneId.of(request.timezone().trim());
+        } catch (DateTimeException exception) {
+            throw new BusinessRuleViolationException("Timezone must be a valid IANA timezone");
+        }
     }
 
     private void requireText(String value, String fieldName) {
@@ -124,5 +161,10 @@ public class TenantSignUpService {
         }
     }
 
-    
+    private void requireMaxLength(String value, int maxLength, String fieldName) {
+        if (value.length() > maxLength) {
+            throw new BusinessRuleViolationException(
+                    fieldName + " must be no longer than " + maxLength + " characters");
+        }
+    }
 }

@@ -21,4 +21,5 @@ public class AuthController {
     public UserSignInResponse signIn(@RequestBody UserSignInRequest request) {
         return userSignInService.signIn(request);
     }
+
 }

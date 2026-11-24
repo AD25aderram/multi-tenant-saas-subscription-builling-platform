@@ -15,7 +15,10 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
@@ -25,8 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 class JeeApplicationTests {
 
 	@Autowired
@@ -40,6 +47,9 @@ class JeeApplicationTests {
 
 	@Autowired
 	private PasswordEncoder passwordEncoder;
+
+	@Autowired
+	private MockMvc mockMvc;
 
 	@Test
 	void contextLoads() {
@@ -151,8 +161,7 @@ class JeeApplicationTests {
 						"USD",
 						"UTC",
 						"admin-" + suffix + "@example.com",
-						password,
-						"acct_test_" + suffix));
+						password));
 
 		String adminEmail = "admin-" + suffix + "@example.com";
 		UserSignInResponse signInResponse = userSingInService.signIn(
@@ -188,12 +197,45 @@ class JeeApplicationTests {
 		assertEquals(
 				1L,
 				entityManager.createQuery(
+								"select count(account) from TenantPaymentAccount account "
+										+ "where account.tenant.id = :tenantId and account.stripeAccountId is null",
+								Long.class)
+						.setParameter("tenantId", result.tenantId())
+						.getSingleResult());
+		assertEquals(
+				1L,
+				entityManager.createQuery(
 								"select count(audit) from AuditLog audit "
 										+ "where audit.tenant.id = :tenantId and audit.action = :action",
 								Long.class)
 						.setParameter("tenantId", result.tenantId())
 						.setParameter("action", "TENANT_REGISTERED")
 						.getSingleResult());
+	}
+
+	@Test
+	@Transactional
+	void registersTenantThroughControllerAndReturnsIds() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String request = """
+				{
+				  "tenantName": "HTTP Signup Tenant",
+				  "tenantSlug": "http-%s",
+				  "tenantEmail": "tenant-%s@example.com",
+				  "country": "US",
+				  "currency": "USD",
+				  "timezone": "UTC",
+				  "adminEmail": "admin-%s@example.com",
+				  "password": "secure-test-password"
+				}
+				""".formatted(suffix, suffix, suffix);
+
+		mockMvc.perform(post("/api/tenants/register")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(request))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.tenantId").isNotEmpty())
+				.andExpect(jsonPath("$.adminUserId").isNotEmpty());
 	}
 
 }

@@ -29,10 +29,10 @@ complete in the service layer before building HTTP controllers.
 - [ ] Decide which operations need locking or idempotency protection.
 
 Signup uses a single database transaction and relies on the database's unique
-tenant-slug constraint rather than an application lock. The initial operation
-does not call Stripe; its Stripe account ID must be provisioned beforehand.
-Stripe account provisioning needs its own idempotency key before it is added to
-the signup flow.
+tenant-slug constraint rather than an application lock. It creates a
+`NOT_STARTED` payment-account row without a Stripe account ID. Stripe account
+provisioning is a separate, retry-safe operation and must not run inside the
+signup transaction.
 
 **Complete when:** service-level tests prove a tenant cannot read or modify
 another tenant's records.

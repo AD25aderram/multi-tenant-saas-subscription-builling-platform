@@ -20,7 +20,7 @@
 
         <button class="workspace-switcher" type="button" data-not-implemented>
             <span class="workspace-avatar">W</span>
-            <span class="workspace-copy"><strong>Workspace</strong><small>Preview mode</small></span>
+            <span class="workspace-copy"><strong id="workspaceName">Workspace</strong><small id="workspaceHint">Preview mode</small></span>
             <span class="switcher-chevron" aria-hidden="true">⌄</span>
         </button>
 
@@ -50,6 +50,15 @@
             </div>
         </header>
 
+        <section class="registration-banner" id="registrationBanner" role="status" hidden>
+            <span class="registration-check" aria-hidden="true">✓</span>
+            <div class="registration-copy">
+                <strong>Workspace registration complete</strong>
+                <p><span id="registeredWorkspace"></span> is ready. Tenant ID: <code id="registeredTenantId"></code> · Admin ID: <code id="registeredAdminId"></code></p>
+            </div>
+            <button class="button button-quiet button-small" id="bannerSignIn" type="button">Sign in</button>
+        </section>
+
         <main class="content" id="content" tabindex="-1"></main>
         <footer class="footer"><span>Billflow</span><span>Multi-tenant billing workspace</span></footer>
     </div>
@@ -74,7 +83,55 @@
         <p class="form-message" id="signInMessage" role="status" aria-live="polite"></p>
         <button class="button button-primary button-wide" id="signInSubmit" type="submit">Sign in</button>
         <p class="form-footnote">Credential verification is available. Secure sessions are not available yet.</p>
+        <button class="dialog-link" id="openSignUp" type="button">New here? Create a workspace</button>
     </form>
+</dialog>
+
+<dialog class="sign-in-dialog sign-up-dialog" id="signUpDialog" aria-labelledby="signUpTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close registration dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Workspace setup</span>
+        <h2 id="signUpTitle">Create your workspace</h2>
+        <p>Set up your business and the first workspace administrator.</p>
+    </div>
+    <form id="signUpForm" class="sign-in-form">
+        <label for="tenantName">Business name</label>
+        <input id="tenantName" name="tenantName" maxlength="150" autocomplete="organization" required>
+        <label for="tenantSlugInput">Workspace slug</label>
+        <input id="tenantSlugInput" name="tenantSlug" maxlength="63" pattern="[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*"
+               autocomplete="off" placeholder="your-company" required>
+        <label for="tenantEmail">Business email</label>
+        <input id="tenantEmail" name="tenantEmail" type="email" maxlength="254" autocomplete="email" required>
+        <div class="field-grid">
+            <div><label for="country">Country code</label><input id="country" name="country" maxlength="2" value="US" required></div>
+            <div><label for="currency">Currency</label><input id="currency" name="currency" maxlength="3" value="USD" required></div>
+        </div>
+        <label for="timezone">Timezone</label>
+        <input id="timezone" name="timezone" value="UTC" placeholder="America/New_York" required>
+        <label for="adminEmail">Administrator email</label>
+        <input id="adminEmail" name="adminEmail" type="email" maxlength="254" autocomplete="username" required>
+        <label for="signUpPassword">Password</label>
+        <input id="signUpPassword" name="password" type="password" minlength="8" autocomplete="new-password" required>
+        <label for="confirmPassword">Confirm password</label>
+        <input id="confirmPassword" name="confirmPassword" type="password" minlength="8" autocomplete="new-password" required>
+        <p class="form-message" id="signUpMessage" role="status" aria-live="polite"></p>
+        <button class="button button-primary button-wide" id="signUpSubmit" type="submit">Create workspace</button>
+        <p class="form-footnote">Stripe payment setup can be connected after registration.</p>
+    </form>
+    <section class="registration-success" id="signUpSuccess" hidden>
+        <span class="success-emblem" aria-hidden="true">✓</span>
+        <h3>Workspace created</h3>
+        <p>Your registration is complete. The workspace and administrator are ready.</p>
+        <dl>
+            <div><dt>Workspace slug</dt><dd id="resultSlug"></dd></div>
+            <div><dt>Tenant ID</dt><dd id="resultTenantId"></dd></div>
+            <div><dt>Administrator ID</dt><dd id="resultAdminId"></dd></div>
+            <div><dt>Payments</dt><dd>Stripe setup pending</dd></div>
+        </dl>
+        <button class="button button-primary button-wide" id="continueToSignIn" type="button">Continue to sign in</button>
+    </section>
 </dialog>
 </body>
 </html>

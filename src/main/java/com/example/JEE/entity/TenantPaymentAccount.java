@@ -11,7 +11,7 @@ public class TenantPaymentAccount {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
     @OneToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false,unique=true)
     private Tenant tenant;
-    @Column(name="stripe_account_id",nullable=false,unique=true,length=100) private String stripeAccountId;
+    @Column(name="stripe_account_id",unique=true,length=100) private String stripeAccountId;
     @Column(name="onboarding_status",nullable=false,length=30) private String onboardingStatus="NOT_STARTED";
     @Column(name="charges_enabled",nullable=false) private boolean chargesEnabled;
     @Column(name="payouts_enabled",nullable=false) private boolean payoutsEnabled;

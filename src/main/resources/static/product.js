@@ -65,7 +65,12 @@ const sidebar = document.getElementById("sidebar");
 const signInDialog = document.getElementById("signInDialog");
 const signInForm = document.getElementById("signInForm");
 const signInMessage = document.getElementById("signInMessage");
+const signUpDialog = document.getElementById("signUpDialog");
+const signUpForm = document.getElementById("signUpForm");
+const signUpMessage = document.getElementById("signUpMessage");
 let activePage = "overview";
+let registeredTenantSlug = "";
+let registeredAdminEmail = "";
 
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({
@@ -212,6 +217,16 @@ function openSignIn() {
     signInDialog.showModal();
 }
 
+function openSignUp() {
+    signInDialog.close();
+    signUpForm.reset();
+    signUpForm.hidden = false;
+    document.getElementById("signUpSuccess").hidden = true;
+    signUpMessage.textContent = "";
+    signUpMessage.className = "form-message";
+    signUpDialog.showModal();
+}
+
 nav.addEventListener("click", event => {
     const button = event.target.closest("[data-page]");
     if (!button) return;
@@ -227,6 +242,18 @@ document.querySelector(".brand").addEventListener("click", event => {
 
 document.getElementById("openSignIn").addEventListener("click", openSignIn);
 document.getElementById("openSignInTop").addEventListener("click", openSignIn);
+document.getElementById("openSignUp").addEventListener("click", openSignUp);
+document.getElementById("bannerSignIn").addEventListener("click", () => {
+    document.getElementById("tenantSlug").value = registeredTenantSlug;
+    document.getElementById("email").value = registeredAdminEmail;
+    openSignIn();
+});
+document.getElementById("continueToSignIn").addEventListener("click", () => {
+    signUpDialog.close();
+    document.getElementById("tenantSlug").value = registeredTenantSlug;
+    document.getElementById("email").value = registeredAdminEmail;
+    openSignIn();
+});
 document.getElementById("menuToggle").addEventListener("click", event => {
     const isOpen = sidebar.classList.toggle("open");
     event.currentTarget.setAttribute("aria-expanded", String(isOpen));
@@ -246,6 +273,67 @@ content.addEventListener("click", event => {
 document.addEventListener("click", event => {
     if (event.target.closest("[data-not-implemented]")) {
         window.alert("Not implemented yet");
+    }
+});
+
+signUpForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const submit = document.getElementById("signUpSubmit");
+    const formData = new FormData(signUpForm);
+    if (formData.get("password") !== formData.get("confirmPassword")) {
+        signUpMessage.textContent = "Passwords do not match.";
+        signUpMessage.className = "form-message error";
+        return;
+    }
+
+    const request = {
+        tenantName: formData.get("tenantName"),
+        tenantSlug: formData.get("tenantSlug"),
+        tenantEmail: formData.get("tenantEmail"),
+        country: formData.get("country"),
+        currency: formData.get("currency"),
+        timezone: formData.get("timezone"),
+        adminEmail: formData.get("adminEmail"),
+        password: formData.get("password")
+    };
+    registeredTenantSlug = request.tenantSlug.trim().toLowerCase();
+    registeredAdminEmail = request.adminEmail.trim();
+
+    submit.disabled = true;
+    submit.textContent = "Creating workspace…";
+    signUpMessage.textContent = "";
+    signUpMessage.className = "form-message";
+
+    try {
+        const response = await fetch("/api/tenants/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(request)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "Workspace registration failed.");
+
+        document.getElementById("resultSlug").textContent = registeredTenantSlug;
+        document.getElementById("resultTenantId").textContent = result.tenantId;
+        document.getElementById("resultAdminId").textContent = result.adminUserId;
+        document.getElementById("registeredWorkspace").textContent = request.tenantName.trim();
+        document.getElementById("registeredTenantId").textContent = result.tenantId;
+        document.getElementById("registeredAdminId").textContent = result.adminUserId;
+        document.getElementById("registrationBanner").hidden = false;
+        document.getElementById("workspaceName").textContent = request.tenantName.trim();
+        document.getElementById("workspaceHint").textContent = "Registration complete";
+        document.getElementById("signUpPassword").value = "";
+        document.getElementById("confirmPassword").value = "";
+        signUpForm.hidden = true;
+        document.getElementById("signUpSuccess").hidden = false;
+    } catch (error) {
+        signUpMessage.textContent = error instanceof TypeError
+            ? "Could not reach the registration service. Check that the application is running."
+            : error.message;
+        signUpMessage.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Create workspace";
     }
 });
 
