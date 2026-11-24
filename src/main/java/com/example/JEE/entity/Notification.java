@@ -9,10 +9,14 @@ import lombok.Setter;
 @Entity @Table(name="notifications") @Getter @Setter
 public class Notification {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id",nullable=false) private UUID tenantId;
-    @Column(name="customer_id",nullable=false) private UUID customerId;
-    @Column(name="invoice_id") private UUID invoiceId;
-    @Column(name="payment_id") private UUID paymentId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="customer_id",nullable=false)
+    private Customer customer;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="invoice_id")
+    private Invoice invoice;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="payment_id")
+    private Payment payment;
     @Column(nullable=false,length=30) private String type;
     @Column(name="recipient_email",nullable=false,length=254) private String recipientEmail;
     @Column(nullable=false,length=20) private String status="PENDING";

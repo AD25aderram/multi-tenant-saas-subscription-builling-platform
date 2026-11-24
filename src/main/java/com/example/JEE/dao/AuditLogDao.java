@@ -6,6 +6,6 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AuditLogDao extends JpaRepository<AuditLog, UUID> {
-    List<AuditLog> findAllByTenantIdOrderByCreatedAtDesc(UUID tenantId);
-    List<AuditLog> findAllByTenantIdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(UUID tenantId, String entityType, UUID entityId);
+    List<AuditLog> findAllByTenant_IdOrderByCreatedAtDesc(UUID tenantId);
+    List<AuditLog> findAllByTenant_IdAndEntityTypeAndEntityIdOrderByCreatedAtDesc(UUID tenantId, String entityType, UUID entityId);
 }

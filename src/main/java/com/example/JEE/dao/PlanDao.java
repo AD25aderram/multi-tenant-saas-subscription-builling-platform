@@ -7,7 +7,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PlanDao extends JpaRepository<Plan, UUID> {
-    List<Plan> findAllByTenantId(UUID tenantId);
-    List<Plan> findAllByTenantIdAndActive(UUID tenantId, boolean active);
-    Optional<Plan> findByTenantIdAndId(UUID tenantId, UUID id);
+    List<Plan> findAllByTenant_Id(UUID tenantId);
+    List<Plan> findAllByTenant_IdAndActive(UUID tenantId, boolean active);
+    Optional<Plan> findByTenant_IdAndId(UUID tenantId, UUID id);
 }

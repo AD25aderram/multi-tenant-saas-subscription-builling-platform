@@ -2,15 +2,20 @@ package com.example.JEE.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
 @Entity @Table(name="payments") @Getter @Setter
 public class Payment {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id", nullable=false) private UUID tenantId;
-    @Column(name="invoice_id", nullable=false) private UUID invoiceId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="invoice_id",nullable=false)
+    private Invoice invoice;
     @Column(name="attempt_number", nullable=false) private int attemptNumber;
     @Column(name="amount_minor", nullable=false) private long amountMinor;
     @Column(nullable=false, length=3) private String currency;
@@ -23,5 +28,13 @@ public class Payment {
     @Column(name="failure_reason", length=255) private String failureReason;
     @Column(name="idempotency_key", nullable=false, unique=true, length=100) private String idempotencyKey;
     @Column(name="created_at", nullable=false, insertable=false, updatable=false) private Instant createdAt;
-    @Column(name="updated_at", nullable=false, insertable=false, updatable=false) private Instant updatedAt;
+    @Column(name="updated_at", nullable=false, insertable=false) private Instant updatedAt;
+
+    @OneToMany(mappedBy="payment",fetch=FetchType.LAZY) @Setter(AccessLevel.NONE)
+    private Set<Notification> notifications = new LinkedHashSet<>();
+
+    @PreUpdate
+    private void updateUpdatedAt() {
+        updatedAt = Instant.now();
+    }
 }

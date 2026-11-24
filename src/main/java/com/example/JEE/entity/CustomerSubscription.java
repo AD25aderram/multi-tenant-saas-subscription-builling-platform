@@ -2,17 +2,24 @@ package com.example.JEE.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
 @Entity @Table(name="customer_subscriptions") @Getter @Setter
 public class CustomerSubscription {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id", nullable=false) private UUID tenantId;
-    @Column(name="customer_id", nullable=false) private UUID customerId;
-    @Column(name="plan_id", nullable=false) private UUID planId;
-    @Column(name="plan_price_id", nullable=false) private UUID planPriceId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="customer_id",nullable=false)
+    private Customer customer;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="plan_id",nullable=false)
+    private Plan plan;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="plan_price_id",nullable=false)
+    private PlanPrice planPrice;
     @Column(nullable=false, length=20) private String status = "PENDING";
     @Column(name="start_date", nullable=false) private Instant startDate;
     @Column(name="current_period_start", nullable=false) private Instant currentPeriodStart;
@@ -21,5 +28,13 @@ public class CustomerSubscription {
     @Column(name="cancel_at_period_end", nullable=false) private boolean cancelAtPeriodEnd;
     @Version @Column(nullable=false) private long version;
     @Column(name="created_at", nullable=false, insertable=false, updatable=false) private Instant createdAt;
-    @Column(name="updated_at", nullable=false, insertable=false, updatable=false) private Instant updatedAt;
+    @Column(name="updated_at", nullable=false, insertable=false) private Instant updatedAt;
+
+    @OneToMany(mappedBy="subscription",fetch=FetchType.LAZY) @Setter(AccessLevel.NONE)
+    private Set<Invoice> invoices = new LinkedHashSet<>();
+
+    @PreUpdate
+    private void updateUpdatedAt() {
+        updatedAt = Instant.now();
+    }
 }

@@ -6,7 +6,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface NotificationDao extends JpaRepository<Notification, UUID> {
-    List<Notification> findAllByTenantIdAndCustomerIdOrderByCreatedAtDesc(UUID tenantId, UUID customerId);
+    List<Notification> findAllByTenant_IdAndCustomer_IdOrderByCreatedAtDesc(UUID tenantId, UUID customerId);
     List<Notification> findAllByStatusOrderByCreatedAtAsc(String status);
-    List<Notification> findAllByTenantIdAndInvoiceId(UUID tenantId, UUID invoiceId);
+    List<Notification> findAllByTenant_IdAndInvoice_Id(UUID tenantId, UUID invoiceId);
 }

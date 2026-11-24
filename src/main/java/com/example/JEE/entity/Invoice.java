@@ -2,16 +2,22 @@ package com.example.JEE.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.UUID;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
 @Entity @Table(name="invoices") @Getter @Setter
 public class Invoice {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id", nullable=false) private UUID tenantId;
-    @Column(name="customer_id", nullable=false) private UUID customerId;
-    @Column(name="subscription_id", nullable=false) private UUID subscriptionId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="customer_id",nullable=false)
+    private Customer customer;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="subscription_id",nullable=false)
+    private CustomerSubscription subscription;
     @Column(name="invoice_number", nullable=false, length=50) private String invoiceNumber;
     @Column(nullable=false, length=20) private String status = "DRAFT";
     @Column(name="period_start", nullable=false) private Instant periodStart;
@@ -24,5 +30,17 @@ public class Invoice {
     @Column(name="paid_at") private Instant paidAt;
     @Version @Column(nullable=false) private long version;
     @Column(name="created_at", nullable=false, insertable=false, updatable=false) private Instant createdAt;
-    @Column(name="updated_at", nullable=false, insertable=false, updatable=false) private Instant updatedAt;
+    @Column(name="updated_at", nullable=false, insertable=false) private Instant updatedAt;
+
+    @OneToMany(mappedBy="invoice",fetch=FetchType.LAZY) @Setter(AccessLevel.NONE)
+    private Set<InvoiceLineItem> lineItems = new LinkedHashSet<>();
+    @OneToMany(mappedBy="invoice",fetch=FetchType.LAZY) @Setter(AccessLevel.NONE)
+    private Set<Payment> payments = new LinkedHashSet<>();
+    @OneToMany(mappedBy="invoice",fetch=FetchType.LAZY) @Setter(AccessLevel.NONE)
+    private Set<Notification> notifications = new LinkedHashSet<>();
+
+    @PreUpdate
+    private void updateUpdatedAt() {
+        updatedAt = Instant.now();
+    }
 }

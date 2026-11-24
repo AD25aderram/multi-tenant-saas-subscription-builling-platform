@@ -6,6 +6,6 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface TenantPaymentAccountDao extends JpaRepository<TenantPaymentAccount, UUID> {
-    Optional<TenantPaymentAccount> findByTenantId(UUID tenantId);
+    Optional<TenantPaymentAccount> findByTenant_Id(UUID tenantId);
     Optional<TenantPaymentAccount> findByStripeAccountId(String stripeAccountId);
 }

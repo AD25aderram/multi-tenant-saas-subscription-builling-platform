@@ -7,9 +7,9 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CustomerDao extends JpaRepository<Customer, UUID> {
-    List<Customer> findAllByTenantId(UUID tenantId);
-    List<Customer> findAllByTenantIdAndStatus(UUID tenantId, String status);
-    Optional<Customer> findByTenantIdAndId(UUID tenantId, UUID id);
-    Optional<Customer> findByTenantIdAndEmailIgnoreCase(UUID tenantId, String email);
-    boolean existsByTenantIdAndEmailIgnoreCase(UUID tenantId, String email);
+    List<Customer> findAllByTenant_Id(UUID tenantId);
+    List<Customer> findAllByTenant_IdAndStatus(UUID tenantId, String status);
+    Optional<Customer> findByTenant_IdAndId(UUID tenantId, UUID id);
+    Optional<Customer> findByTenant_IdAndEmailIgnoreCase(UUID tenantId, String email);
+    boolean existsByTenant_IdAndEmailIgnoreCase(UUID tenantId, String email);
 }

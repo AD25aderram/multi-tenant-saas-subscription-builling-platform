@@ -6,5 +6,5 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface InvoiceLineItemDao extends JpaRepository<InvoiceLineItem, UUID> {
-    List<InvoiceLineItem> findAllByTenantIdAndInvoiceIdOrderByCreatedAtAsc(UUID tenantId, UUID invoiceId);
+    List<InvoiceLineItem> findAllByTenant_IdAndInvoice_IdOrderByCreatedAtAsc(UUID tenantId, UUID invoiceId);
 }

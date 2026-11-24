@@ -7,8 +7,8 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface AppUserDao extends JpaRepository<AppUser, UUID> {
-    List<AppUser> findAllByTenantId(UUID tenantId);
-    Optional<AppUser> findByTenantIdAndId(UUID tenantId, UUID id);
-    Optional<AppUser> findByTenantIdAndEmailIgnoreCase(UUID tenantId, String email);
-    boolean existsByTenantIdAndEmailIgnoreCase(UUID tenantId, String email);
+    List<AppUser> findAllByTenant_Id(UUID tenantId);
+    Optional<AppUser> findByTenant_IdAndId(UUID tenantId, UUID id);
+    Optional<AppUser> findByTenant_IdAndEmailIgnoreCase(UUID tenantId, String email);
+    boolean existsByTenant_IdAndEmailIgnoreCase(UUID tenantId, String email);
 }

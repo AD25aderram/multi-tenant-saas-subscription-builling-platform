@@ -12,11 +12,11 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface CustomerSubscriptionDao extends JpaRepository<CustomerSubscription, UUID> {
-    List<CustomerSubscription> findAllByTenantIdAndCustomerId(UUID tenantId, UUID customerId);
-    List<CustomerSubscription> findAllByTenantIdAndStatus(UUID tenantId, String status);
-    Optional<CustomerSubscription> findByTenantIdAndId(UUID tenantId, UUID id);
+    List<CustomerSubscription> findAllByTenant_IdAndCustomer_Id(UUID tenantId, UUID customerId);
+    List<CustomerSubscription> findAllByTenant_IdAndStatus(UUID tenantId, String status);
+    Optional<CustomerSubscription> findByTenant_IdAndId(UUID tenantId, UUID id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from CustomerSubscription s where s.tenantId = :tenantId and s.status = 'ACTIVE' and s.nextBillingDate <= :now")
+    @Query("select s from CustomerSubscription s where s.tenant.id = :tenantId and s.status = 'ACTIVE' and s.nextBillingDate <= :now")
     List<CustomerSubscription> findDueForBilling(@Param("tenantId") UUID tenantId, @Param("now") Instant now);
 }

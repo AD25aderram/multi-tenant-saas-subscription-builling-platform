@@ -9,8 +9,10 @@ import lombok.Setter;
 @Entity @Table(name="invoice_line_items") @Getter @Setter
 public class InvoiceLineItem {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id", nullable=false) private UUID tenantId;
-    @Column(name="invoice_id", nullable=false) private UUID invoiceId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="invoice_id",nullable=false)
+    private Invoice invoice;
     @Column(nullable=false, length=255) private String description;
     @Column(nullable=false) private long quantity;
     @Column(name="unit_amount_minor", nullable=false) private long unitAmountMinor;

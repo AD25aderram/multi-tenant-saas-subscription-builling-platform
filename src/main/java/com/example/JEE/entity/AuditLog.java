@@ -11,8 +11,10 @@ import org.hibernate.type.SqlTypes;
 @Entity @Table(name="audit_logs") @Getter @Setter
 public class AuditLog {
     @Id @GeneratedValue(strategy=GenerationType.UUID) private UUID id;
-    @Column(name="tenant_id",nullable=false) private UUID tenantId;
-    @Column(name="user_id") private UUID userId;
+    @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="tenant_id",nullable=false)
+    private Tenant tenant;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="user_id")
+    private AppUser user;
     @Column(nullable=false,length=255) private String action;
     @Column(name="entity_type",nullable=false,length=255) private String entityType;
     @Column(name="entity_id") private UUID entityId;
