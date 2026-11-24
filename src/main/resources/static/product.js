@@ -71,6 +71,7 @@ const signUpMessage = document.getElementById("signUpMessage");
 let activePage = "overview";
 let registeredTenantSlug = "";
 let registeredAdminEmail = "";
+let currentSessionUser = null;
 
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({
@@ -227,6 +228,47 @@ function openSignUp() {
     signUpDialog.showModal();
 }
 
+function updateSessionUI(user) {
+    currentSessionUser = user;
+    const name = document.getElementById("userDisplayName");
+    const role = document.getElementById("userDisplayRole");
+    const userButton = document.getElementById("openSignIn");
+    const topButton = document.getElementById("openSignInTop");
+    if (user) {
+        name.textContent = `User ${String(user.user_id).slice(0, 8)}`;
+        role.textContent = user.user_role.replaceAll("_", " ");
+        userButton.textContent = "↗";
+        userButton.setAttribute("aria-label", "Sign out");
+        topButton.textContent = "Sign out";
+    } else {
+        name.textContent = "Workspace user";
+        role.textContent = "Not signed in";
+        userButton.textContent = "↗";
+        userButton.setAttribute("aria-label", "Sign in");
+        topButton.textContent = "Sign in";
+    }
+}
+
+async function restoreSession() {
+    try {
+        let response = await fetch("/api/auth/me");
+        if (response.status === 401) {
+            const refreshResponse = await fetch("/api/auth/refresh", { method: "POST" });
+            if (!refreshResponse.ok) return;
+            response = await fetch("/api/auth/me");
+        }
+        if (response.ok) updateSessionUI(await response.json());
+    } catch (error) {
+        console.error("Could not restore the authentication session.", error);
+    }
+}
+
+async function signOut() {
+    const response = await fetch("/api/auth/logout", { method: "POST" });
+    if (!response.ok) throw new Error("Sign out failed.");
+    updateSessionUI(null);
+}
+
 nav.addEventListener("click", event => {
     const button = event.target.closest("[data-page]");
     if (!button) return;
@@ -240,8 +282,20 @@ document.querySelector(".brand").addEventListener("click", event => {
     renderPage("overview");
 });
 
-document.getElementById("openSignIn").addEventListener("click", openSignIn);
-document.getElementById("openSignInTop").addEventListener("click", openSignIn);
+document.getElementById("openSignIn").addEventListener("click", () => {
+    if (currentSessionUser) {
+        signOut().catch(error => window.alert(error.message));
+    } else {
+        openSignIn();
+    }
+});
+document.getElementById("openSignInTop").addEventListener("click", () => {
+    if (currentSessionUser) {
+        signOut().catch(error => window.alert(error.message));
+    } else {
+        openSignIn();
+    }
+});
 document.getElementById("openSignUp").addEventListener("click", openSignUp);
 document.getElementById("bannerSignIn").addEventListener("click", () => {
     document.getElementById("tenantSlug").value = registeredTenantSlug;
@@ -360,8 +414,11 @@ signInForm.addEventListener("submit", async event => {
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.message || "Sign-in failed.");
-        signInMessage.textContent = `Credentials verified for ${result.user_role}. Secure session support is not implemented yet.`;
+        updateSessionUI(result);
+        signInMessage.textContent = `Signed in successfully as ${result.user_role.replaceAll("_", " ")}.`;
         signInMessage.className = "form-message success";
+        signInForm.reset();
+        window.setTimeout(() => signInDialog.close(), 700);
     } catch (error) {
         signInMessage.textContent = error instanceof TypeError
             ? "Could not reach the sign-in service. Check that the application is running."
@@ -374,3 +431,4 @@ signInForm.addEventListener("submit", async event => {
 });
 
 renderPage("overview");
+restoreSession();

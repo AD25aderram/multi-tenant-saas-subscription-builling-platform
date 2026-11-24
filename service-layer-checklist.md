@@ -21,18 +21,19 @@ complete in the service layer before building HTTP controllers.
 
 ### 1. Foundation and tenant context
 
-- [ ] Provide a service-accessible source for the current tenant ID. It will
-  eventually be populated from the authenticated user's security context.
+- [x] Provide a service-accessible source for the current tenant ID from the
+  authenticated user's security context (`CurrentTenantProvider`).
 - [ ] Scope tenant-owned lookups by the current tenant ID; do not trust a
   tenant ID supplied by a client.
 - [x] Define common business exceptions and transaction boundaries.
-- [ ] Decide which operations need locking or idempotency protection.
+- [x] Decide which operations need locking or idempotency protection.
 
 Signup uses a single database transaction and relies on the database's unique
 tenant-slug constraint rather than an application lock. It creates a
 `NOT_STARTED` payment-account row without a Stripe account ID. Stripe account
 provisioning is a separate, retry-safe operation and must not run inside the
-signup transaction.
+signup transaction. Refresh-token rotation and revocation lock the token row
+while updating it, preventing concurrent refresh requests from reusing a token.
 
 **Complete when:** service-level tests prove a tenant cannot read or modify
 another tenant's records.
@@ -42,14 +43,31 @@ another tenant's records.
 - [x] Register a tenant, its first `TENANT_ADMIN` user, the `UserRole` link,
   and a `NOT_STARTED` tenant payment account.
 - [x] Hash passwords.
-- [ ] Implement login, refresh-token rotation/revocation, and password-reset
-  flows.
+- [x] Implement login and refresh-token rotation/revocation.
+- [ ] Implement password-reset flows.
 - [ ] Make external Stripe account creation retryable. Do not keep a database
   transaction open while waiting for Stripe network calls.
 - [x] Audit sensitive registration and identity operations.
 
 **Complete when:** registration and token flows have tests for invalid,
 expired, revoked, and reused tokens.
+
+Authentication uses `APP_JWT_SECRET`, a base64-encoded random key of at least
+32 bytes, to sign HS256 access and refresh JWTs. Generate one for a local
+PowerShell session with:
+
+```powershell
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = New-Object byte[] 32
+$rng.GetBytes($bytes)
+$env:APP_JWT_SECRET = [Convert]::ToBase64String($bytes)
+$rng.Dispose()
+```
+
+The access token is short-lived and accepted from an HttpOnly cookie; the
+refresh token is stored as a SHA-256 hash and rotated on use. Set
+`AUTH_COOKIE_SECURE=false` only for local HTTP development; production should
+use HTTPS and the secure-cookie default.
 
 ### 3. Customer management (`CustomerService`)
 

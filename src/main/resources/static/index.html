@@ -32,7 +32,7 @@
             </button>
             <div class="user-card">
                 <span class="user-avatar">U</span>
-                <span class="user-copy"><strong>Workspace user</strong><small>Not signed in</small></span>
+                <span class="user-copy"><strong id="userDisplayName">Workspace user</strong><small id="userDisplayRole">Not signed in</small></span>
                 <button class="user-menu" type="button" id="openSignIn" aria-label="Sign in">↗</button>
             </div>
         </div>
@@ -82,7 +82,7 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <p class="form-message" id="signInMessage" role="status" aria-live="polite"></p>
         <button class="button button-primary button-wide" id="signInSubmit" type="submit">Sign in</button>
-        <p class="form-footnote">Credential verification is available. Secure sessions are not available yet.</p>
+        <p class="form-footnote">Your session is protected with secure, HttpOnly cookies.</p>
         <button class="dialog-link" id="openSignUp" type="button">New here? Create a workspace</button>
     </form>
 </dialog>

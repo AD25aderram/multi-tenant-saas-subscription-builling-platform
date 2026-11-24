@@ -1,0 +1,114 @@
+package com.example.JEE.config;
+
+import jakarta.servlet.http.Cookie;
+import java.util.Arrays;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+
+@Configuration
+@EnableWebSecurity
+public class SecurityConfiguration {
+    private static final String ACCESS_COOKIE = "access_token";
+
+    @Bean
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JwtDecoder jwtDecoder,
+            @Value("${app.auth.cookies.secure:true}") boolean secureCookies) throws Exception {
+        CookieCsrfTokenRepository csrfTokens = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        csrfTokens.setCookieCustomizer(cookie -> cookie
+                .path("/")
+                .secure(secureCookies)
+                .sameSite("Strict"));
+
+        http.csrf(csrf -> csrf
+                        .csrfTokenRepository(csrfTokens)
+                        .ignoringRequestMatchers(
+                                "/api/auth/sign-in",
+                                "/api/auth/refresh",
+                                "/api/auth/logout",
+                                "/api/tenants/register"))
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(
+                                "/",
+                                "/index.html",
+                                "/product.css",
+                                "/product.js",
+                                "/favicon.ico",
+                                "/error",
+                                "/api/auth/sign-in",
+                                "/api/auth/refresh",
+                                "/api/auth/logout",
+                                "/api/auth/csrf",
+                                "/api/tenants/register")
+                        .permitAll()
+                        .anyRequest()
+                        .authenticated())
+                .oauth2ResourceServer(resourceServer -> resourceServer
+                        .bearerTokenResolver(accessTokenCookieResolver())
+                        .jwt(jwt -> jwt
+                                .decoder(jwtDecoder)
+                                .jwtAuthenticationConverter(jwtAuthenticationConverter())));
+        return http.build();
+    }
+
+    private BearerTokenResolver accessTokenCookieResolver() {
+        return request -> {
+            String path = request.getRequestURI();
+            if (path.equals("/api/auth/sign-in")
+                    || path.equals("/api/auth/refresh")
+                    || path.equals("/api/auth/logout")
+                    || path.equals("/api/auth/csrf")
+                    || path.equals("/api/tenants/register")) {
+                return null;
+            }
+            Cookie[] cookies = request.getCookies();
+            if (cookies == null) {
+                return null;
+            }
+            return Arrays.stream(cookies)
+                    .filter(cookie -> ACCESS_COOKIE.equals(cookie.getName()))
+                    .map(Cookie::getValue)
+                    .findFirst()
+                    .orElse(null);
+        };
+    }
+
+    private Converter<Jwt, ? extends AbstractAuthenticationToken> jwtAuthenticationConverter() {
+        return jwt -> {
+            if (!"access".equals(jwt.getClaimAsString("token_use"))) {
+                throw new JwtException("Access token required");
+            }
+            List<String> roles = jwt.getClaimAsStringList("roles");
+            if (jwt.getSubject() == null
+                    || jwt.getClaimAsString("user_id") == null
+                    || jwt.getClaimAsString("tenant_id") == null
+                    || roles == null
+                    || roles.isEmpty()) {
+                throw new JwtException("Access token is missing required identity claims");
+            }
+            return new JwtAuthenticationToken(
+                    jwt,
+                    roles.stream()
+                            .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
+                            .toList());
+        };
+    }
+}
