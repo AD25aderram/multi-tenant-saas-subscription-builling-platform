@@ -1,0 +1,41 @@
+Persistence layer report
+Goal
+The persistence layer now uses Flyway to manage the PostgreSQL schema and JPA to map that schema to Java entities and navigate relationships. Hibernate remains configured to validate the schema rather than create or update it.
+
+Entity relationships
+Foreign-key columns are represented as JPA associations instead of only UUID values. Child entities own their relationships with @ManyToOne or @OneToOne; parent entities expose lazy collections where navigation is useful.
+
+Tenant: users, payment account, customers, plans, plan prices, subscriptions, invoices, invoice line items, payments, notifications, and audit logs.
+AppUser: tenant, user-role links, refresh tokens, password-reset tokens, and audit logs.
+Roles: user-role links. Convenience methods expose roles from a user and users from a role through the join entity.
+Customers: tenant, subscriptions, invoices, and notifications.
+Plans and plan prices: tenant, plan/price relationships, and subscriptions.
+Subscriptions: tenant, customer, plan, plan price, and invoices.
+Invoices: tenant, customer, subscription, line items, payments, and notifications.
+Payments: tenant, invoice, and notifications.
+Notifications: tenant, customer, and optional invoice/payment.
+Audit logs: tenant and optional user.
+Refresh and password-reset tokens: owning user.
+The user-role link remains an explicit join entity with a composite ID and @MapsId, rather than treating user_roles as an unmodeled join table. The mappings are in the entity package.
+
+Collections are lazy-loaded, and cascade behavior was not added by default. This avoids unexpectedly persisting or deleting related records; services should explicitly save join entities such as UserRole unless cascade behavior is deliberately introduced.
+
+Database integrity and schema alignment
+The database’s existing composite foreign keys remain responsible for enforcing tenant consistency. For example, they reject a subscription whose tenant and customer belong to different tenants. The JPA associations provide object navigation; the database constraints remain the final integrity check.
+
+A new V2 migration converts fixed-width char country/currency columns to varchar, matching the Java String mappings and allowing Hibernate schema validation to pass. V1 was left unchanged.
+
+processed_webhook_events has no foreign keys, and audit_logs.entity_id is polymorphic rather than a database foreign key, so neither has an entity relationship.
+
+DAO updates
+Repository query methods were updated to follow association paths—for example, querying through tenant.id instead of a removed scalar tenantId property. The changes are in the DAO package.
+
+Timestamp behavior
+For entities with updated_at—AppUser, Customer, CustomerSubscription, Invoice, Payment, Plan, Tenant, and TenantPaymentAccount—the mapping now permits JPA updates to that column, and @PreUpdate sets it to the current time. PostgreSQL still supplies its initial value on insert through the existing column default. This callback applies to JPA updates, not direct SQL updates.
+
+Verification
+The integration tests in JeeApplicationTests.java verify application startup with Flyway and Hibernate validation, tenant persistence, user/role navigation, and updated_at changes. All 4 tests passed against the configured PostgreSQL database:
+
+.\mvnw.cmd -Dtest=JeeApplicationTests test
+
+The test methods are transactional, so their sample rows are rolled back afterward.
