@@ -133,5 +133,33 @@
         <button class="button button-primary button-wide" id="continueToSignIn" type="button">Continue to sign in</button>
     </section>
 </dialog>
+
+<dialog class="sign-in-dialog team-dialog" id="teamDialog" aria-labelledby="teamTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close team dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Team & access</span>
+        <h2 id="teamTitle">Add a team member</h2>
+        <p>Create a user in your workspace and choose their role.</p>
+    </div>
+    <form id="teamUserForm" class="sign-in-form">
+        <label for="teamUserEmail">Email address</label>
+        <input id="teamUserEmail" name="email" type="email" maxlength="254" autocomplete="email" required>
+        <label for="teamUserPassword">Temporary password</label>
+        <input id="teamUserPassword" name="password" type="password" minlength="8"
+               autocomplete="new-password" required>
+        <label for="teamUserRole">Workspace role</label>
+        <select id="teamUserRole" name="role" required>
+            <option value="TENANT_MANAGER">Tenant manager</option>
+            <option value="TENANT_ACCOUNTANT">Tenant accountant</option>
+        </select>
+        <p class="form-message" id="teamUserMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelTeamUser" type="button">Cancel</button>
+            <button class="button button-primary" id="teamUserSubmit" type="submit">Create user</button>
+        </div>
+    </form>
+</dialog>
 </body>
 </html>

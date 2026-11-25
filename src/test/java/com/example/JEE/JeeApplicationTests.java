@@ -388,4 +388,89 @@ class JeeApplicationTests {
 				.andExpect(jsonPath("$.adminUserId").isNotEmpty());
 	}
 
+	@Test
+	@Transactional
+	void onlyTenantAdminsCanCreateUsersInTheirTenant() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String tenantSlug = "users-" + suffix;
+		String adminEmail = "admin-" + suffix + "@example.com";
+		tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"User Management Tenant",
+						tenantSlug,
+						"tenant-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						adminEmail,
+						"secure-test-password"));
+
+		Cookie csrfCookie = mockMvc.perform(get("/api/auth/csrf"))
+				.andExpect(status().isOk())
+				.andReturn()
+				.getResponse()
+				.getCookie("XSRF-TOKEN");
+		assertNotNull(csrfCookie);
+		String csrfToken = csrfCookie.getValue();
+
+		var adminLogin = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"secure-test-password"}
+								""".formatted(tenantSlug, adminEmail)))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie adminAccessCookie = adminLogin.getResponse().getCookie("access_token");
+		assertNotNull(adminAccessCookie);
+
+		String memberEmail = "member-" + suffix + "@example.com";
+		mockMvc.perform(post("/api/users")
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"member-password","role":"TENANT_MANAGER"}
+								""".formatted(memberEmail)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.userId").isNotEmpty())
+				.andExpect(jsonPath("$.email").value(memberEmail))
+				.andExpect(jsonPath("$.role").value("TENANT_MANAGER"));
+
+		mockMvc.perform(post("/api/users")
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"admin-copy-%s@example.com","password":"member-password","role":"TENANT_ADMIN"}
+								""".formatted(suffix)))
+				.andExpect(status().isBadRequest());
+
+		var memberLogin = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"member-password"}
+								""".formatted(tenantSlug, memberEmail)))
+				.andReturn();
+		Cookie memberAccessCookie = memberLogin.getResponse().getCookie("access_token");
+		assertNotNull(memberAccessCookie);
+
+		mockMvc.perform(post("/api/users")
+						.cookie(memberAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"second-%s@example.com","password":"member-password","role":"TENANT_ACCOUNTANT"}
+								""".formatted(suffix)))
+				.andExpect(status().isForbidden());
+
+		mockMvc.perform(post("/api/users")
+						.cookie(csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"third-%s@example.com","password":"member-password","role":"TENANT_ACCOUNTANT"}
+								""".formatted(suffix)))
+				.andExpect(status().isForbidden());
+	}
+
 }

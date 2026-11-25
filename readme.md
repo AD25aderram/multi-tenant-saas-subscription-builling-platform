@@ -82,4 +82,23 @@ docker stop app-pg      # stop
 docker start app-pg     # restart (data is kept)
 docker rm -f app-pg     # remove the container (data kept in the volume)
 ```
+
+## Tenant user management
+
+Tenant administrators can create users for their tenant with `POST /api/users`.
+The tenant is taken from the authenticated access-token JWT; the request cannot
+choose another tenant. Send the `access_token` cookie and the CSRF token returned
+by `GET /api/auth/csrf` (`XSRF-TOKEN` cookie and `X-XSRF-TOKEN` header).
+
+```json
+{
+  "email": "member@example.com",
+  "password": "secure-password",
+  "role": "TENANT_MANAGER"
+}
+```
+
+New users may be assigned `TENANT_MANAGER` or `TENANT_ACCOUNTANT`. The route
+returns `403 Forbidden` when the access-token roles do not include
+`TENANT_ADMIN`; tenant admins cannot create other tenant admins.
  

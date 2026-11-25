@@ -68,6 +68,9 @@ const signInMessage = document.getElementById("signInMessage");
 const signUpDialog = document.getElementById("signUpDialog");
 const signUpForm = document.getElementById("signUpForm");
 const signUpMessage = document.getElementById("signUpMessage");
+const teamDialog = document.getElementById("teamDialog");
+const teamUserForm = document.getElementById("teamUserForm");
+const teamUserMessage = document.getElementById("teamUserMessage");
 let activePage = "overview";
 let registeredTenantSlug = "";
 let registeredAdminEmail = "";
@@ -197,7 +200,9 @@ function renderSettings() {
     return `${heading("Settings", "Manage your workspace preferences and account access.")}
         <div class="settings-grid">${cards.map(([title, description, action, icon]) => `<article class="panel settings-card">
             <span class="settings-icon">${icon}</span><h2>${title}</h2><p>${description}</p>
-            <button class="button button-quiet" type="button" data-not-implemented>${action}</button>
+            <button class="button button-quiet" type="button" ${title === "Team & access"
+                ? 'data-open-team-dialog'
+                : "data-not-implemented"}>${action}</button>
         </article>`).join("")}</div>`;
 }
 
@@ -314,6 +319,21 @@ document.getElementById("menuToggle").addEventListener("click", event => {
 });
 
 content.addEventListener("click", event => {
+    if (event.target.closest("[data-open-team-dialog]")) {
+        if (!currentSessionUser) {
+            openSignIn();
+            return;
+        }
+        if (currentSessionUser.user_role !== "TENANT_ADMIN") {
+            window.alert("You are not an admin. Only tenant admins can manage team members.");
+            return;
+        }
+        teamUserForm.reset();
+        teamUserMessage.textContent = "";
+        teamUserMessage.className = "form-message";
+        teamDialog.showModal();
+        return;
+    }
     const pageButton = event.target.closest("[data-page]");
     if (pageButton) {
         renderPage(pageButton.dataset.page);
@@ -323,6 +343,8 @@ content.addEventListener("click", event => {
         openSignIn();
     }
 });
+
+document.getElementById("cancelTeamUser").addEventListener("click", () => teamDialog.close());
 
 document.addEventListener("click", event => {
     if (event.target.closest("[data-not-implemented]")) {
@@ -427,6 +449,63 @@ signInForm.addEventListener("submit", async event => {
     } finally {
         submit.disabled = false;
         submit.textContent = "Sign in";
+    }
+});
+
+teamUserForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!currentSessionUser || currentSessionUser.user_role !== "TENANT_ADMIN") {
+        teamUserMessage.textContent = "Only tenant administrators can create team members.";
+        teamUserMessage.className = "form-message error";
+        return;
+    }
+
+    const submit = document.getElementById("teamUserSubmit");
+    const formData = new FormData(teamUserForm);
+    const request = {
+        email: formData.get("email"),
+        password: formData.get("password"),
+        role: formData.get("role")
+    };
+
+    submit.disabled = true;
+    submit.textContent = "Creating user…";
+    teamUserMessage.textContent = "";
+    teamUserMessage.className = "form-message";
+
+    try {
+        const csrfResponse = await fetch("/api/auth/csrf");
+        if (!csrfResponse.ok) throw new Error("Could not verify the request. Please try again.");
+        const csrf = await csrfResponse.json();
+        const response = await fetch("/api/users", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-XSRF-TOKEN": csrf.token
+            },
+            body: JSON.stringify(request)
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            const message = response.status === 403
+                ? "Only tenant administrators can create team members."
+                : result.message || "Could not create the user.";
+            throw new Error(message);
+        }
+
+        const result = await response.json();
+        teamUserForm.reset();
+        teamUserMessage.textContent =
+            `Created ${result.email} as ${result.role.replaceAll("_", " ")}.`;
+        teamUserMessage.className = "form-message success";
+    } catch (error) {
+        teamUserMessage.textContent = error instanceof TypeError
+            ? "Could not reach the user service. Check that the application is running."
+            : error.message;
+        teamUserMessage.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Create user";
     }
 });
 
