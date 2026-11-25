@@ -243,7 +243,11 @@ erDiagram
         uuid customer_id FK
         uuid plan_id FK
         uuid plan_price_id FK
+        uuid scheduled_plan_price_id FK "nullable, next billing period"
         varchar status "20, PENDING, ACTIVE, PAST_DUE, CANCELED"
+        varchar billing_interval "subscription snapshot"
+        integer interval_count "subscription snapshot"
+        integer billing_anchor_day
         timestamptz start_date
         timestamptz current_period_start
         timestamptz current_period_end
@@ -678,9 +682,13 @@ classDiagram
     }
 
     class SubscriptionService {
-        +subscribe(UUID customerId, UUID planId) CustomerSubscription
-        +changePrice(UUID, UUID newPriceId)
-        +cancel(UUID, boolean atPeriodEnd)
+        +subscribe(UUID customerId, UUID planId, UUID planPriceId) CustomerSubscription
+        +schedulePriceChange(UUID subscriptionId, UUID newPriceId)
+        +setCancelAtPeriodEnd(UUID subscriptionId, boolean enabled)
+        +cancelImmediately(UUID subscriptionId)
+        +confirmPayment(UUID subscriptionId)
+        +markInvoiceOverdue(UUID subscriptionId)
+        +advancePeriod(UUID subscriptionId, Instant at)
     }
 
     class BillingService {

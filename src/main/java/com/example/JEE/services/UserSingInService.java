@@ -14,6 +14,7 @@ import com.example.JEE.services.exception.InvalidCredentialsException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +27,7 @@ public class UserSingInService {
     private final RefreshTokenDao refreshTokenDao;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenService jwtTokenService;
+    private final IdentityAuditService identityAuditService;
 
     public UserSingInService(
             AppUserDao userDao,
@@ -33,30 +35,45 @@ public class UserSingInService {
             UserRoleDao userRoleDao,
             RefreshTokenDao refreshTokenDao,
             PasswordEncoder passwordEncoder,
-            JwtTokenService jwtTokenService) {
+            JwtTokenService jwtTokenService,
+            IdentityAuditService identityAuditService) {
         this.userDao = userDao;
         this.tenantDao = tenantDao;
         this.userRoleDao = userRoleDao;
         this.refreshTokenDao = refreshTokenDao;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenService = jwtTokenService;
+        this.identityAuditService = identityAuditService;
     }
 
     @Transactional
     public AuthenticatedSession signIn(UserSignInRequest request) {
         validate(request);
 
-        Tenant tenant = tenantDao.findBySlug(request.tenantSlug().trim().toLowerCase(Locale.ROOT))
-                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
-                .orElseThrow(this::invalidCredentials);
+        Tenant tenant = tenantDao.findBySlug(
+                        request.tenantSlug().trim().toLowerCase(Locale.ROOT))
+                .orElse(null);
+        if (tenant == null || !"ACTIVE".equals(tenant.getStatus())) {
+            if (tenant != null) {
+                identityAuditService.signInFailed(tenant.getId());
+            }
+            throw invalidCredentials();
+        }
+
         AppUser user = userDao.findByTenant_IdAndEmailIgnoreCase(
                         tenant.getId(), request.email().trim())
                 .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
                 .filter(candidate -> passwordEncoder.matches(
                         request.password(), candidate.getPasswordHash()))
-                .orElseThrow(this::invalidCredentials);
+                .orElse(null);
+        if (user == null) {
+            identityAuditService.signInFailed(tenant.getId());
+            throw invalidCredentials();
+        }
 
-        return createSession(user, tenant);
+        AuthenticatedSession session = createSession(user, tenant);
+        identityAuditService.userSignedIn(tenant.getId(), user.getId());
+        return session;
     }
 
     @Transactional
@@ -68,21 +85,32 @@ public class UserSingInService {
         Instant now = Instant.now();
         RefreshToken storedToken = refreshTokenDao.findByTokenHashForUpdate(
                         jwtTokenService.hashToken(token))
-                .filter(refreshToken -> refreshToken.getRevokedAt() == null)
-                .filter(refreshToken -> refreshToken.getExpiresAt().isAfter(now))
                 .orElseThrow(this::invalidRefreshToken);
+        UUID storedTenantId = storedToken.getUser().getTenant().getId();
+        UUID storedUserId = storedToken.getUser().getId();
+        if (storedToken.getRevokedAt() != null || !storedToken.getExpiresAt().isAfter(now)) {
+            identityAuditService.refreshTokenRejected(storedTenantId, storedUserId);
+            throw invalidRefreshToken();
+        }
 
-        if (!storedToken.getUser().getId().equals(claims.userId())) {
+        if (!storedUserId.equals(claims.userId())) {
+            identityAuditService.refreshTokenRejected(storedTenantId, storedUserId);
             throw invalidRefreshToken();
         }
         AppUser user = userDao.findByTenant_IdAndId(claims.tenantId(), claims.userId())
                 .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
                 .filter(candidate -> "ACTIVE".equals(candidate.getTenant().getStatus()))
-                .orElseThrow(this::invalidRefreshToken);
+                .orElse(null);
+        if (user == null) {
+            identityAuditService.refreshTokenRejected(storedTenantId, storedUserId);
+            throw invalidRefreshToken();
+        }
 
         storedToken.setRevokedAt(now);
         refreshTokenDao.save(storedToken);
-        return createSession(user, user.getTenant());
+        AuthenticatedSession session = createSession(user, user.getTenant());
+        identityAuditService.refreshTokenRotated(user.getTenant().getId(), user.getId());
+        return session;
     }
 
     @Transactional
@@ -95,6 +123,9 @@ public class UserSingInService {
                 .ifPresent(refreshToken -> {
                     refreshToken.setRevokedAt(Instant.now());
                     refreshTokenDao.save(refreshToken);
+                    identityAuditService.userLoggedOut(
+                            refreshToken.getUser().getTenant().getId(),
+                            refreshToken.getUser().getId());
                 });
     }
 

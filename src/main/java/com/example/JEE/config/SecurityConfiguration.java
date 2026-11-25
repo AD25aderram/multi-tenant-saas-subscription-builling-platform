@@ -62,6 +62,25 @@ public class SecurityConfiguration {
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/users")
                         .hasRole("TENANT_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/plans", "/api/plans/*/prices")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.PUT, "/api/plans/*")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/plans/*/deactivate")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/customers")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.PUT, "/api/customers/*")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/customers/*/archive")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/subscriptions", "/api/subscriptions/*/cancel")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/subscriptions/*/price",
+                                "/api/subscriptions/*/cancel-at-period-end")
+                        .hasRole("TENANT_MANAGER")
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer

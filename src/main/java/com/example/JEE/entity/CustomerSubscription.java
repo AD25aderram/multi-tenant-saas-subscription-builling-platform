@@ -20,7 +20,12 @@ public class CustomerSubscription {
     private Plan plan;
     @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(name="plan_price_id",nullable=false)
     private PlanPrice planPrice;
+    @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="scheduled_plan_price_id")
+    private PlanPrice scheduledPlanPrice;
     @Column(nullable=false, length=20) private String status = "PENDING";
+    @Column(name="billing_interval", nullable=false, length=20) private String billingInterval;
+    @Column(name="interval_count", nullable=false) private int intervalCount;
+    @Column(name="billing_anchor_day", nullable=false) private int billingAnchorDay;
     @Column(name="start_date", nullable=false) private Instant startDate;
     @Column(name="current_period_start", nullable=false) private Instant currentPeriodStart;
     @Column(name="current_period_end", nullable=false) private Instant currentPeriodEnd;

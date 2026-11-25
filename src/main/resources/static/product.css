@@ -146,6 +146,7 @@ td { border-bottom: 1px solid #f0f2f6; color: #59667b; font-size: 10px; padding:
 .status-chip { border-radius: 20px; display: inline-block; font-size: 9px; font-weight: 650; padding: 4px 8px; }
 .status-chip.pending { background: var(--amber-soft); color: var(--amber); }
 .status-chip.paid { background: var(--green-soft); color: var(--green); }
+.status-chip.overdue { background: #fff0ef; color: var(--red); }
 .status-chip.neutral { background: #f0f2f6; color: #727d8f; }
 .table-empty { border-top: 1px solid var(--line); }
 .page-status { color: #a17b39; font-size: 9px; margin-left: 8px; }
@@ -166,10 +167,28 @@ td { border-bottom: 1px solid #f0f2f6; color: #59667b; font-size: 10px; padding:
 .sign-in-form { display: grid; gap: 7px; }
 .sign-in-form[hidden], .registration-success[hidden] { display: none; }
 .sign-in-form label { color: #4d5a70; font-size: 10px; font-weight: 650; margin-top: 4px; }
-.sign-in-form input, .sign-in-form select { background: white; border: 1px solid #dfe4ed; border-radius: 7px; color: var(--ink); min-height: 37px; outline: none; padding: 0 10px; }
-.sign-in-form input:focus, .sign-in-form select:focus { border-color: #8297f2; box-shadow: 0 0 0 3px rgba(70,103,232,.12); }
+.sign-in-form input, .sign-in-form select, .sign-in-form textarea { background: white; border: 1px solid #dfe4ed; border-radius: 7px; color: var(--ink); min-height: 37px; outline: none; padding: 0 10px; }
+.sign-in-form textarea { padding: 9px 10px; resize: vertical; }
+.sign-in-form input:focus, .sign-in-form select:focus, .sign-in-form textarea:focus { border-color: #8297f2; box-shadow: 0 0 0 3px rgba(70,103,232,.12); }
 .team-dialog { max-width: 430px; }
+.customer-dialog { max-width: 480px; }
+.plan-dialog { max-height: 92vh; max-width: 480px; overflow-y: auto; }
 .team-form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 5px; }
+.button-small { font-size: 9px; min-height: 28px; padding: 0 9px; }
+.plans-table { min-width: 880px; }
+.customer-table { min-width: 760px; }
+.customer-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.subscriptions-table { min-width: 1120px; }
+.subscription-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.subscription-note { color: #929cac; display: block; font-size: 9px; margin-top: 4px; }
+.plans-table td { vertical-align: top; }
+.plan-description { color: #8a94a5; display: block; margin-top: 4px; max-width: 210px; white-space: normal; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.plan-empty { color: var(--muted); padding: 24px; text-align: center; }
+.plan-error { color: var(--red); }
+.price-history summary { color: var(--blue); cursor: pointer; font-size: 10px; }
+.price-history ul { color: #7e899b; font-size: 9px; list-style: none; margin: 8px 0 0; padding: 0; }
+.price-history li { border-top: 1px solid var(--line); display: grid; gap: 3px; padding: 7px 0; }
 .form-message { color: var(--muted); font-size: 10px; line-height: 1.5; margin: 3px 0 0; min-height: 14px; }
 .form-message.error { color: var(--red); }
 .form-message.success { color: var(--green); }

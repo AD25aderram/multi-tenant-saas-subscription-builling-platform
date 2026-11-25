@@ -3,17 +3,30 @@ package com.example.JEE;
 import com.example.JEE.entity.Tenant;
 import com.example.JEE.entity.AppUser;
 import com.example.JEE.entity.Role;
+import com.example.JEE.entity.Plan;
+import com.example.JEE.entity.PlanPrice;
+import com.example.JEE.entity.Customer;
+import com.example.JEE.entity.CustomerSubscription;
+import com.example.JEE.entity.AuditLog;
 import com.example.JEE.entity.UserRole;
+import com.example.JEE.entity.UserRoleId;
+import com.example.JEE.dao.AuditLogDao;
 import com.example.JEE.dto.TenantSignUpRequest;
 import com.example.JEE.dto.TenantSignUpResult;
 import com.example.JEE.dto.UserSignInRequest;
+import com.example.JEE.dto.CreateSubscriptionRequest;
+import com.example.JEE.dto.SubscriptionResponse;
 import com.example.JEE.dao.RefreshTokenDao;
 import com.example.JEE.entity.RefreshToken;
 import com.example.JEE.services.UserSingInService;
 import com.example.JEE.services.TenantSignUpService;
 import com.example.JEE.services.AuthenticatedSession;
 import com.example.JEE.services.JwtTokenService;
+import com.example.JEE.services.SubscriptionService;
 import com.example.JEE.services.exception.InvalidCredentialsException;
+import com.example.JEE.services.exception.BusinessResourceNotFoundException;
+import com.example.JEE.services.exception.BusinessRuleViolationException;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -22,24 +35,33 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -76,12 +98,29 @@ class JeeApplicationTests {
 	private RefreshTokenDao refreshTokenDao;
 
 	@Autowired
+	private AuditLogDao auditLogDao;
+
+	@Autowired
 	private JwtTokenService jwtTokenService;
+
+	@Autowired
+	private SubscriptionService subscriptionService;
 
 	private static String generateJwtSecret() {
 		byte[] secret = new byte[32];
 		new SecureRandom().nextBytes(secret);
 		return Base64.getEncoder().encodeToString(secret);
+	}
+
+	private void authenticateTenant(UUID tenantId, UUID userId) {
+		Jwt jwt = Jwt.withTokenValue("test-token")
+				.header("alg", "none")
+				.claim("tenant_id", tenantId.toString())
+				.claim("user_id", userId.toString())
+				.build();
+		JwtAuthenticationToken authentication = new JwtAuthenticationToken(
+				jwt, List.of(new SimpleGrantedAuthority("ROLE_TENANT_MANAGER")));
+		SecurityContextHolder.getContext().setAuthentication(authentication);
 	}
 
 	@Test
@@ -208,11 +247,6 @@ class JeeApplicationTests {
 		assertEquals("access", accessToken.getClaimAsString("token_use"));
 		assertEquals("TENANT_ADMIN", accessToken.getClaimAsStringList("roles").get(0));
 		assertEquals("refresh", jwtDecoder.decode(session.refreshToken()).getClaimAsString("token_use"));
-		assertThrows(
-				InvalidCredentialsException.class,
-				() -> userSingInService.signIn(
-						new UserSignInRequest("signup-" + suffix, adminEmail, "wrong-password")));
-
 		AppUser admin = entityManager.find(AppUser.class, result.adminUserId());
 		assertNotNull(admin);
 		assertNotEquals(password, admin.getPasswordHash());
@@ -254,7 +288,7 @@ class JeeApplicationTests {
 	}
 
 	@Test
-	@Transactional
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void rotatesRefreshTokenAndRejectsReuseAndLogout() {
 		String suffix = UUID.randomUUID().toString();
 		TenantSignUpResult registration = tenantSignUpService.signUp(
@@ -285,10 +319,19 @@ class JeeApplicationTests {
 		assertThrows(
 				InvalidCredentialsException.class,
 				() -> userSingInService.refresh(rotatedSession.refreshToken()));
+
+		List<String> actions = auditLogDao.findAllByTenant_IdOrderByCreatedAtDesc(
+						registration.tenantId()).stream()
+				.map(AuditLog::getAction)
+				.toList();
+		assertTrue(actions.contains("USER_SIGNED_IN"));
+		assertTrue(actions.contains("REFRESH_TOKEN_ROTATED"));
+		assertTrue(actions.contains("REFRESH_TOKEN_REJECTED"));
+		assertTrue(actions.contains("USER_LOGGED_OUT"));
 	}
 
 	@Test
-	@Transactional
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	void rejectsExpiredRefreshToken() {
 		String suffix = UUID.randomUUID().toString();
 		tenantSignUpService.signUp(
@@ -310,11 +353,46 @@ class JeeApplicationTests {
 						jwtTokenService.hashToken(session.refreshToken()))
 				.orElseThrow();
 		storedToken.setExpiresAt(java.time.Instant.now().minusSeconds(1));
-		entityManager.flush();
+		refreshTokenDao.saveAndFlush(storedToken);
 
 		assertThrows(
 				InvalidCredentialsException.class,
 				() -> userSingInService.refresh(session.refreshToken()));
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void auditsFailedSignInWithoutRecordingCredentials() {
+		String suffix = UUID.randomUUID().toString();
+		TenantSignUpResult registration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Failed Sign-in Tenant",
+						"failed-signin-" + suffix,
+						"tenant-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						"admin-" + suffix + "@example.com",
+						"secret-password"));
+
+		assertThrows(
+				InvalidCredentialsException.class,
+				() -> userSingInService.signIn(
+						new UserSignInRequest(
+								"failed-signin-" + suffix,
+								"admin-" + suffix + "@example.com",
+								"wrong-password")));
+
+		List<AuditLog> auditLogs = auditLogDao.findAllByTenant_IdOrderByCreatedAtDesc(
+				registration.tenantId());
+		AuditLog failedAttempt = auditLogs.stream()
+				.filter(log -> "SIGN_IN_FAILED".equals(log.getAction()))
+				.findFirst()
+				.orElseThrow();
+		assertNull(failedAttempt.getUser());
+		assertEquals("AuthenticationAttempt", failedAttempt.getEntityType());
+		assertFalse(failedAttempt.getAfterState().contains("wrong-password"));
+		assertFalse(failedAttempt.getAfterState().contains("secret-password"));
 	}
 
 	@Test
@@ -471,6 +549,711 @@ class JeeApplicationTests {
 								{"email":"third-%s@example.com","password":"member-password","role":"TENANT_ACCOUNTANT"}
 								""".formatted(suffix)))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	@Transactional
+	void managesTenantPlansAndPreservesEffectivePriceHistory() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String tenantSlug = "plans-" + suffix;
+		String adminEmail = "admin-" + suffix + "@example.com";
+		TenantSignUpResult registration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Plan Test Tenant",
+						tenantSlug,
+						"tenant-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						adminEmail,
+						"secure-test-password"));
+
+		Cookie csrfCookie = mockMvc.perform(get("/api/auth/csrf"))
+				.andExpect(status().isOk())
+				.andReturn()
+				.getResponse()
+				.getCookie("XSRF-TOKEN");
+		assertNotNull(csrfCookie);
+		String csrfToken = csrfCookie.getValue();
+
+		var login = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"secure-test-password"}
+								""".formatted(tenantSlug, adminEmail)))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie accessCookie = login.getResponse().getCookie("access_token");
+		assertNotNull(accessCookie);
+
+		Tenant tenant = entityManager.find(Tenant.class, registration.tenantId());
+		Role managerRole = entityManager.createQuery(
+						"select role from Role role where role.name = :name",
+						Role.class)
+				.setParameter("name", "TENANT_MANAGER")
+				.getSingleResult();
+		String managerEmail = "manager-" + suffix + "@example.com";
+		AppUser manager = new AppUser();
+		manager.setTenant(tenant);
+		manager.setEmail(managerEmail);
+		manager.setPasswordHash(passwordEncoder.encode("secure-manager-password"));
+		entityManager.persist(manager);
+		entityManager.flush();
+
+		UserRole managerAssignment = new UserRole();
+		managerAssignment.setId(new UserRoleId());
+		managerAssignment.getId().setUserId(manager.getId());
+		managerAssignment.getId().setRoleId(managerRole.getId());
+		managerAssignment.setUser(manager);
+		managerAssignment.setRole(managerRole);
+		entityManager.persist(managerAssignment);
+		entityManager.flush();
+
+		AuthenticatedSession managerSession = userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, managerEmail, "secure-manager-password"));
+		assertEquals("TENANT_MANAGER", managerSession.user().user_role());
+		Cookie managerAccessCookie = new Cookie("access_token", managerSession.accessToken());
+
+		mockMvc.perform(post("/api/plans")
+						.cookie(accessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"name":"Admin forbidden","description":"","billingInterval":"MONTHLY","intervalCount":1}
+								"""))
+				.andExpect(status().isForbidden());
+
+		var createPlan = mockMvc.perform(post("/api/plans")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"name":"Starter","description":"Entry plan","billingInterval":"MONTHLY","intervalCount":1}
+								"""))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.active").value(true))
+				.andReturn();
+		String planId = JsonPath.read(createPlan.getResponse().getContentAsString(), "$.id");
+
+		mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(accessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":19.99,"currency":"USD","effectiveFrom":"2035-01-01T00:00:00Z"}
+								"""))
+				.andExpect(status().isForbidden());
+
+		var firstPrice = mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":19.99,"currency":"USD","effectiveFrom":"2035-01-01T00:00:00Z"}
+								"""))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.amountMinor").value(1999))
+				.andReturn();
+		String firstPriceId = JsonPath.read(firstPrice.getResponse().getContentAsString(), "$.id");
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2035-06-01T00:00:00Z",
+						planId,
+						firstPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(firstPriceId));
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2034-06-01T00:00:00Z",
+						planId,
+						firstPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isBadRequest());
+
+		var secondPrice = mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":29.99,"currency":"USD","effectiveFrom":"2036-01-01T00:00:00Z","effectiveUntil":"2036-06-01T00:00:00Z"}
+								"""))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String secondPriceId = JsonPath.read(secondPrice.getResponse().getContentAsString(), "$.id");
+
+		mockMvc.perform(get("/api/plans").cookie(accessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].prices.length()").value(2))
+				.andExpect(jsonPath("$[0].prices[0].amountMinor").value(2999));
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2036-05-01T00:00:00Z",
+						planId,
+						secondPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2036-06-01T00:00:00Z",
+						planId,
+						secondPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isBadRequest());
+
+		PlanPrice savedHistoricalPrice = entityManager.find(
+				PlanPrice.class, UUID.fromString(firstPriceId));
+		assertNotNull(savedHistoricalPrice);
+		assertNull(savedHistoricalPrice.getEffectiveUntil());
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2036-01-01T00:00:00Z",
+						planId,
+						firstPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isBadRequest());
+
+		mockMvc.perform(get(
+						"/api/plans/{planId}/prices/{priceId}/validate?at=2037-01-01T00:00:00Z",
+						planId,
+						firstPriceId)
+						.cookie(accessCookie))
+				.andExpect(status().isBadRequest());
+
+		mockMvc.perform(put("/api/plans/{planId}", planId)
+						.cookie(accessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"name":"Admin forbidden","description":"","billingInterval":"MONTHLY","intervalCount":1}
+								"""))
+				.andExpect(status().isForbidden());
+
+		mockMvc.perform(put("/api/plans/{planId}", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"name":"Starter Plus","description":"Updated plan","billingInterval":"YEARLY","intervalCount":2}
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.name").value("Starter Plus"))
+				.andExpect(jsonPath("$.billingInterval").value("YEARLY"));
+
+		mockMvc.perform(patch("/api/plans/{planId}/deactivate", planId)
+						.cookie(accessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isForbidden());
+
+		mockMvc.perform(patch("/api/plans/{planId}/deactivate", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.active").value(false));
+
+		mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":39.99,"currency":"USD","effectiveFrom":"2037-01-01T00:00:00Z"}
+								"""))
+				.andExpect(status().isBadRequest());
+
+		String otherSuffix = UUID.randomUUID().toString();
+		tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Other Plan Tenant",
+						"other-plans-" + otherSuffix,
+						"other-tenant-" + otherSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						"other-admin-" + otherSuffix + "@example.com",
+						"secure-test-password"));
+		AuthenticatedSession otherSession = userSingInService.signIn(
+				new UserSignInRequest(
+						"other-plans-" + otherSuffix,
+						"other-admin-" + otherSuffix + "@example.com",
+						"secure-test-password"));
+		mockMvc.perform(get("/api/plans")
+						.cookie(new Cookie("access_token", otherSession.accessToken())))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
+
+		assertEquals(registration.tenantId(), entityManager.find(
+				Plan.class, UUID.fromString(planId)).getTenant().getId());
+	}
+
+	@Test
+	@Transactional
+	void managesCustomersForCurrentTenantAndRestrictsChangesToManagers() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String tenantSlug = "customers-" + suffix;
+		String adminEmail = "admin-" + suffix + "@example.com";
+		TenantSignUpResult registration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Customer Test Tenant",
+						tenantSlug,
+						"tenant-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						adminEmail,
+						"secure-test-password"));
+
+		Cookie csrfCookie = mockMvc.perform(get("/api/auth/csrf"))
+				.andExpect(status().isOk())
+				.andReturn()
+				.getResponse()
+				.getCookie("XSRF-TOKEN");
+		assertNotNull(csrfCookie);
+		String csrfToken = csrfCookie.getValue();
+		var adminLogin = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"secure-test-password"}
+								""".formatted(tenantSlug, adminEmail)))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie adminAccessCookie = adminLogin.getResponse().getCookie("access_token");
+		assertNotNull(adminAccessCookie);
+
+		Tenant tenant = entityManager.find(Tenant.class, registration.tenantId());
+		Role managerRole = entityManager.createQuery(
+						"select role from Role role where role.name = :name",
+						Role.class)
+				.setParameter("name", "TENANT_MANAGER")
+				.getSingleResult();
+		String managerEmail = "manager-" + suffix + "@example.com";
+		AppUser manager = new AppUser();
+		manager.setTenant(tenant);
+		manager.setEmail(managerEmail);
+		manager.setPasswordHash(passwordEncoder.encode("secure-manager-password"));
+		entityManager.persist(manager);
+		entityManager.flush();
+
+		UserRole managerAssignment = new UserRole();
+		managerAssignment.setId(new UserRoleId());
+		managerAssignment.getId().setUserId(manager.getId());
+		managerAssignment.getId().setRoleId(managerRole.getId());
+		managerAssignment.setUser(manager);
+		managerAssignment.setRole(managerRole);
+		entityManager.persist(managerAssignment);
+		entityManager.flush();
+		AuthenticatedSession managerSession = userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, managerEmail, "secure-manager-password"));
+		Cookie managerAccessCookie = new Cookie("access_token", managerSession.accessToken());
+
+		mockMvc.perform(post("/api/customers")
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Blocked","lastName":"Admin","email":"blocked@example.com"}
+								"""))
+				.andExpect(status().isForbidden());
+
+		var createCustomer = mockMvc.perform(post("/api/customers")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"  Ada ","lastName":" Lovelace ","email":"ADA@example.com","phone":"555-0100","companyName":"Analytical Engines"}
+								"""))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.firstName").value("Ada"))
+				.andExpect(jsonPath("$.email").value("ada@example.com"))
+				.andExpect(jsonPath("$.status").value("ACTIVE"))
+				.andReturn();
+		String customerId = JsonPath.read(createCustomer.getResponse().getContentAsString(), "$.id");
+
+		mockMvc.perform(post("/api/customers")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Duplicate","lastName":"Customer","email":"ada@example.com"}
+								"""))
+				.andExpect(status().isConflict());
+
+		mockMvc.perform(put("/api/customers/{customerId}", customerId)
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Blocked","lastName":"Admin","email":"blocked@example.com"}
+								"""))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(patch("/api/customers/{customerId}/archive", customerId)
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isForbidden());
+
+		mockMvc.perform(put("/api/customers/{customerId}", customerId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Ada","lastName":"Byron","email":"ada@example.com","companyName":"Updated Company"}
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.lastName").value("Byron"))
+				.andExpect(jsonPath("$.companyName").value("Updated Company"));
+
+		mockMvc.perform(get("/api/customers").cookie(adminAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1));
+		mockMvc.perform(get("/api/customers/{customerId}", customerId)
+						.cookie(managerAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(customerId));
+
+		mockMvc.perform(patch("/api/customers/{customerId}/archive", customerId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("ARCHIVED"));
+		mockMvc.perform(get("/api/customers").cookie(managerAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].status").value("ARCHIVED"));
+
+		String otherSuffix = UUID.randomUUID().toString();
+		String otherTenantSlug = "other-customers-" + otherSuffix;
+		String otherAdminEmail = "other-admin-" + otherSuffix + "@example.com";
+		tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Other Customer Tenant",
+						otherTenantSlug,
+						"other-tenant-" + otherSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						otherAdminEmail,
+						"secure-test-password"));
+		AuthenticatedSession otherSession = userSingInService.signIn(
+				new UserSignInRequest(
+						otherTenantSlug, otherAdminEmail, "secure-test-password"));
+		Cookie otherAccessCookie = new Cookie("access_token", otherSession.accessToken());
+		mockMvc.perform(get("/api/customers").cookie(otherAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
+		mockMvc.perform(get("/api/customers/{customerId}", customerId)
+						.cookie(otherAccessCookie))
+				.andExpect(status().isNotFound());
+
+		Tenant otherTenant = entityManager.createQuery(
+						"select tenant from Tenant tenant where tenant.slug = :slug",
+						Tenant.class)
+				.setParameter("slug", otherTenantSlug)
+				.getSingleResult();
+		String otherManagerEmail = "other-manager-" + otherSuffix + "@example.com";
+		AppUser otherManager = new AppUser();
+		otherManager.setTenant(otherTenant);
+		otherManager.setEmail(otherManagerEmail);
+		otherManager.setPasswordHash(passwordEncoder.encode("secure-manager-password"));
+		entityManager.persist(otherManager);
+		entityManager.flush();
+		UserRole otherManagerAssignment = new UserRole();
+		otherManagerAssignment.setId(new UserRoleId());
+		otherManagerAssignment.getId().setUserId(otherManager.getId());
+		otherManagerAssignment.getId().setRoleId(managerRole.getId());
+		otherManagerAssignment.setUser(otherManager);
+		otherManagerAssignment.setRole(managerRole);
+		entityManager.persist(otherManagerAssignment);
+		entityManager.flush();
+		AuthenticatedSession otherManagerSession = userSingInService.signIn(
+				new UserSignInRequest(
+						otherTenantSlug, otherManagerEmail, "secure-manager-password"));
+		Cookie otherManagerAccessCookie =
+				new Cookie("access_token", otherManagerSession.accessToken());
+		mockMvc.perform(put("/api/customers/{customerId}", customerId)
+						.cookie(otherManagerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Intruder","lastName":"Update","email":"intruder@example.com"}
+								"""))
+				.andExpect(status().isNotFound());
+
+		assertEquals(registration.tenantId(), entityManager.find(
+				Customer.class, UUID.fromString(customerId)).getTenant().getId());
+	}
+
+	@Test
+	@Transactional
+	void managesTenantSubscriptionsAndEnforcesLifecycleRules() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String tenantSlug = "subscriptions-" + suffix;
+		String adminEmail = "admin-" + suffix + "@example.com";
+		TenantSignUpResult registration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Subscription Test Tenant",
+						tenantSlug,
+						"tenant-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						adminEmail,
+						"secure-test-password"));
+
+		Cookie csrfCookie = mockMvc.perform(get("/api/auth/csrf"))
+				.andExpect(status().isOk())
+				.andReturn()
+				.getResponse()
+				.getCookie("XSRF-TOKEN");
+		assertNotNull(csrfCookie);
+		String csrfToken = csrfCookie.getValue();
+		var adminLogin = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"secure-test-password"}
+								""".formatted(tenantSlug, adminEmail)))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie adminAccessCookie = adminLogin.getResponse().getCookie("access_token");
+		assertNotNull(adminAccessCookie);
+
+		Tenant tenant = entityManager.find(Tenant.class, registration.tenantId());
+		Role managerRole = entityManager.createQuery(
+						"select role from Role role where role.name = :name",
+						Role.class)
+				.setParameter("name", "TENANT_MANAGER")
+				.getSingleResult();
+		String managerEmail = "manager-" + suffix + "@example.com";
+		AppUser manager = new AppUser();
+		manager.setTenant(tenant);
+		manager.setEmail(managerEmail);
+		manager.setPasswordHash(passwordEncoder.encode("secure-manager-password"));
+		entityManager.persist(manager);
+		entityManager.flush();
+		UserRole managerAssignment = new UserRole();
+		managerAssignment.setId(new UserRoleId());
+		managerAssignment.getId().setUserId(manager.getId());
+		managerAssignment.getId().setRoleId(managerRole.getId());
+		managerAssignment.setUser(manager);
+		managerAssignment.setRole(managerRole);
+		entityManager.persist(managerAssignment);
+		entityManager.flush();
+		AuthenticatedSession managerSession = userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, managerEmail, "secure-manager-password"));
+		Cookie managerAccessCookie = new Cookie("access_token", managerSession.accessToken());
+
+		var createCustomer = mockMvc.perform(post("/api/customers")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"First","lastName":"Subscriber","email":"first-%s@example.com"}
+								""".formatted(suffix)))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String customerId = JsonPath.read(createCustomer.getResponse().getContentAsString(), "$.id");
+		var createSecondCustomer = mockMvc.perform(post("/api/customers")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"firstName":"Second","lastName":"Subscriber","email":"second-%s@example.com"}
+								""".formatted(suffix)))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String secondCustomerId =
+				JsonPath.read(createSecondCustomer.getResponse().getContentAsString(), "$.id");
+
+		var createPlan = mockMvc.perform(post("/api/plans")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"name":"Monthly","description":"","billingInterval":"MONTHLY","intervalCount":1}
+								"""))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String planId = JsonPath.read(createPlan.getResponse().getContentAsString(), "$.id");
+		var createPrice = mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":19.99,"currency":"USD","effectiveFrom":"2020-01-01T00:00:00Z"}
+								"""))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String currentPriceId = JsonPath.read(createPrice.getResponse().getContentAsString(), "$.id");
+
+		String createSubscriptionRequest = """
+				{"customerId":"%s","planId":"%s","planPriceId":"%s"}
+				""".formatted(customerId, planId, currentPriceId);
+		mockMvc.perform(post("/api/subscriptions")
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(createSubscriptionRequest))
+				.andExpect(status().isForbidden());
+
+		var createSubscription = mockMvc.perform(post("/api/subscriptions")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(createSubscriptionRequest))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status").value("PENDING"))
+				.andExpect(jsonPath("$.currentPrice.amountMinor").value(1999))
+				.andExpect(jsonPath("$.billingInterval").value("MONTHLY"))
+				.andReturn();
+		String subscriptionId =
+				JsonPath.read(createSubscription.getResponse().getContentAsString(), "$.id");
+		String initialPeriodEnd =
+				JsonPath.read(createSubscription.getResponse().getContentAsString(), "$.currentPeriodEnd");
+
+		var createSecondSubscription = mockMvc.perform(post("/api/subscriptions")
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"customerId":"%s","planId":"%s","planPriceId":"%s"}
+								""".formatted(secondCustomerId, planId, currentPriceId)))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String secondSubscriptionId =
+				JsonPath.read(createSecondSubscription.getResponse().getContentAsString(), "$.id");
+		mockMvc.perform(post("/api/subscriptions/{subscriptionId}/cancel", secondSubscriptionId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isBadRequest());
+
+		authenticateTenant(registration.tenantId(), manager.getId());
+		try {
+			assertEquals("ACTIVE", subscriptionService.confirmPayment(
+					UUID.fromString(subscriptionId)).status());
+			assertEquals("PAST_DUE", subscriptionService.markInvoiceOverdue(
+					UUID.fromString(subscriptionId)).status());
+			assertEquals("ACTIVE", subscriptionService.confirmPayment(
+					UUID.fromString(subscriptionId)).status());
+			assertEquals("ACTIVE", subscriptionService.confirmPayment(
+					UUID.fromString(secondSubscriptionId)).status());
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+		mockMvc.perform(post("/api/subscriptions/{subscriptionId}/cancel", secondSubscriptionId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELED"));
+
+		var createNextPrice = mockMvc.perform(post("/api/plans/{planId}/prices", planId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"amount":29.99,"currency":"USD","effectiveFrom":"%s"}
+								""".formatted(initialPeriodEnd)))
+				.andExpect(status().isCreated())
+				.andReturn();
+		String nextPriceId = JsonPath.read(createNextPrice.getResponse().getContentAsString(), "$.id");
+		mockMvc.perform(patch("/api/subscriptions/{subscriptionId}/price", subscriptionId)
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"planPriceId":"%s"}
+								""".formatted(nextPriceId)))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(patch("/api/subscriptions/{subscriptionId}/price", subscriptionId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"planPriceId":"%s"}
+								""".formatted(nextPriceId)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.currentPrice.id").value(currentPriceId))
+				.andExpect(jsonPath("$.scheduledPrice.id").value(nextPriceId))
+				.andExpect(jsonPath("$.scheduledPrice.amountMinor").value(2999));
+
+		authenticateTenant(registration.tenantId(), manager.getId());
+		try {
+			SubscriptionResponse renewed = subscriptionService.advancePeriod(
+					UUID.fromString(subscriptionId),
+					java.time.Instant.parse(initialPeriodEnd).plusSeconds(1));
+			assertEquals("ACTIVE", renewed.status());
+			assertEquals(nextPriceId, renewed.currentPrice().id().toString());
+			assertNull(renewed.scheduledPrice());
+			assertEquals(initialPeriodEnd, renewed.currentPeriodStart().toString());
+			assertTrue(renewed.currentPeriodEnd().isAfter(renewed.currentPeriodStart()));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		mockMvc.perform(patch(
+						"/api/subscriptions/{subscriptionId}/cancel-at-period-end",
+						subscriptionId)
+						.cookie(managerAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"enabled":true}
+								"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("ACTIVE"))
+				.andExpect(jsonPath("$.cancelAtPeriodEnd").value(true));
+		mockMvc.perform(patch(
+						"/api/subscriptions/{subscriptionId}/cancel-at-period-end",
+						subscriptionId)
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"enabled":false}
+								"""))
+				.andExpect(status().isForbidden());
+
+		String renewedPeriodEnd;
+		authenticateTenant(registration.tenantId(), manager.getId());
+		try {
+			renewedPeriodEnd = subscriptionService.getSubscription(
+					UUID.fromString(subscriptionId)).currentPeriodEnd().toString();
+			assertEquals("CANCELED", subscriptionService.advancePeriod(
+					UUID.fromString(subscriptionId),
+					java.time.Instant.parse(renewedPeriodEnd).plusSeconds(1)).status());
+			assertThrows(BusinessRuleViolationException.class,
+					() -> subscriptionService.confirmPayment(UUID.fromString(secondSubscriptionId)));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+		mockMvc.perform(get("/api/subscriptions").cookie(managerAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2));
+
+		String otherSuffix = UUID.randomUUID().toString();
+		TenantSignUpResult otherRegistration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Other Subscription Tenant",
+						"other-subscriptions-" + otherSuffix,
+						"other-tenant-" + otherSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						"other-admin-" + otherSuffix + "@example.com",
+						"secure-test-password"));
+		authenticateTenant(otherRegistration.tenantId(), UUID.randomUUID());
+		try {
+			assertThrows(BusinessResourceNotFoundException.class,
+					() -> subscriptionService.subscribe(new CreateSubscriptionRequest(
+							UUID.fromString(customerId),
+							UUID.fromString(planId),
+							UUID.fromString(currentPriceId))));
+			assertThrows(BusinessResourceNotFoundException.class,
+					() -> subscriptionService.getSubscription(UUID.fromString(subscriptionId)));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		CustomerSubscription savedSubscription = entityManager.find(
+				CustomerSubscription.class, UUID.fromString(subscriptionId));
+		assertEquals(registration.tenantId(), savedSubscription.getTenant().getId());
+		assertEquals("CANCELED", savedSubscription.getStatus());
 	}
 
 }

@@ -13,10 +13,7 @@ const pageDetails = {
     customers: {
         title: "Customers",
         description: "Manage the people and businesses connected to your subscriptions.",
-        action: "Add customer",
-        columns: ["Customer", "Email", "Subscriptions", "Added", "Status"],
-        emptyTitle: "No customers yet",
-        emptyDescription: "Your customer records will appear here once customer management is available."
+        action: "Add customer"
     },
     plans: {
         title: "Plans",
@@ -29,10 +26,7 @@ const pageDetails = {
     subscriptions: {
         title: "Subscriptions",
         description: "Track customer subscriptions and their billing status.",
-        action: "New subscription",
-        columns: ["Customer", "Plan", "Period", "Next billing", "Status"],
-        emptyTitle: "No subscriptions yet",
-        emptyDescription: "Customer subscriptions will appear here when subscription management is available."
+        action: "New subscription"
     },
     invoices: {
         title: "Invoices",
@@ -71,10 +65,27 @@ const signUpMessage = document.getElementById("signUpMessage");
 const teamDialog = document.getElementById("teamDialog");
 const teamUserForm = document.getElementById("teamUserForm");
 const teamUserMessage = document.getElementById("teamUserMessage");
+const customerDialog = document.getElementById("customerDialog");
+const customerForm = document.getElementById("customerForm");
+const subscriptionDialog = document.getElementById("subscriptionDialog");
+const subscriptionForm = document.getElementById("subscriptionForm");
+const priceChangeDialog = document.getElementById("priceChangeDialog");
+const priceChangeForm = document.getElementById("priceChangeForm");
+const planDialog = document.getElementById("planDialog");
+const planForm = document.getElementById("planForm");
+const priceDialog = document.getElementById("priceDialog");
+const priceForm = document.getElementById("priceForm");
 let activePage = "overview";
 let registeredTenantSlug = "";
 let registeredAdminEmail = "";
 let currentSessionUser = null;
+let customerRecords = [];
+let editingCustomerId = null;
+let subscriptionRecords = [];
+let selectedSubscriptionId = null;
+let planRecords = [];
+let editingPlanId = null;
+let selectedPlanId = null;
 
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({
@@ -111,6 +122,32 @@ function emptyState(title, description, icon = "▤", actionLabel = "") {
         <strong>${escapeHtml(title)}</strong><p>${escapeHtml(description)}</p>
         ${actionLabel ? `<button class="button button-quiet" type="button" data-not-implemented>${escapeHtml(actionLabel)}</button>` : ""}
     </div>`;
+}
+
+async function apiErrorMessage(response, fallback) {
+    if (response.status === 401) return "Sign in to continue.";
+    if (response.status === 403) return "You do not have permission to perform this action.";
+    try {
+        const result = await response.json();
+        return result.message || fallback;
+    } catch {
+        return fallback;
+    }
+}
+
+async function fetchWithCsrf(url, options) {
+    const csrfResponse = await fetch("/api/auth/csrf");
+    if (!csrfResponse.ok) {
+        throw new Error(await apiErrorMessage(csrfResponse, "Could not verify the request."));
+    }
+    const csrf = await csrfResponse.json();
+    return fetch(url, {
+        ...options,
+        headers: {
+            ...options.headers,
+            "X-XSRF-TOKEN": csrf.token
+        }
+    });
 }
 
 function renderOverview() {
@@ -171,6 +208,313 @@ function renderTablePage(pageId) {
         </section>`;
 }
 
+function renderCustomerPage() {
+    content.innerHTML = `<div class="page-heading">
+            <div><h1>Customers</h1><p>Manage the people and businesses connected to your subscriptions.</p></div>
+            <div class="heading-actions">
+                <button class="button button-primary" type="button" data-create-customer>
+                    <span aria-hidden="true">＋</span>Add customer
+                </button>
+            </div>
+        </div>
+        <section class="panel page-panel">
+            <div class="page-toolbar">
+                <span class="page-status" id="customersStatus" role="status">Loading customers…</span>
+                <button class="button button-quiet button-small" type="button" data-refresh-customers>Refresh</button>
+            </div>
+            <div class="table-wrap">
+                <table class="customer-table">
+                    <thead><tr>
+                        <th>Customer</th><th>Email</th><th>Phone</th>
+                        <th>Company</th><th>Status</th><th>Actions</th>
+                    </tr></thead>
+                    <tbody id="customerRows"><tr><td colspan="6">Loading customers…</td></tr></tbody>
+                </table>
+            </div>
+        </section>`;
+    void loadCustomers();
+}
+
+async function loadCustomers() {
+    try {
+        const response = await fetch("/api/customers");
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not load customers."));
+        }
+        const customers = await response.json();
+        if (activePage !== "customers") return;
+        customerRecords = customers;
+        renderCustomerRows();
+        const status = document.getElementById("customersStatus");
+        status.classList.remove("plan-error");
+        status.textContent = `${customers.length} ${customers.length === 1 ? "customer" : "customers"}`;
+    } catch (error) {
+        if (activePage !== "customers") return;
+        document.getElementById("customersStatus").textContent = error.message;
+        document.getElementById("customersStatus").classList.add("plan-error");
+        document.getElementById("customerRows").innerHTML =
+            `<tr><td colspan="6" class="plan-empty">Sign in to load customers in this workspace.</td></tr>`;
+    }
+}
+
+function renderCustomerRows() {
+    const rows = document.getElementById("customerRows");
+    if (!rows) return;
+    if (customerRecords.length === 0) {
+        rows.innerHTML = `<tr><td colspan="6" class="plan-empty">
+            No customers yet. Add a customer to get started.</td></tr>`;
+        return;
+    }
+
+    rows.innerHTML = customerRecords.map(customer => {
+        const isActive = customer.status === "ACTIVE";
+        const actions = `<button class="button button-quiet button-small" type="button"
+                data-edit-customer="${escapeHtml(customer.id)}">Edit</button>
+            ${isActive ? `<button class="button button-quiet button-small" type="button"
+                data-archive-customer="${escapeHtml(customer.id)}">Archive</button>` : ""}`;
+        return `<tr>
+            <td>${escapeHtml(`${customer.firstName} ${customer.lastName}`)}</td>
+            <td>${escapeHtml(customer.email)}</td>
+            <td>${escapeHtml(customer.phone || "—")}</td>
+            <td>${escapeHtml(customer.companyName || "—")}</td>
+            <td><span class="status-chip ${isActive ? "paid" : "neutral"}">${escapeHtml(customer.status)}</span></td>
+            <td><div class="customer-actions">${actions}</div></td>
+        </tr>`;
+    }).join("");
+}
+
+function renderSubscriptionPage() {
+    content.innerHTML = `<div class="page-heading">
+            <div><h1>Subscriptions</h1><p>Manage customer billing periods, plan prices, and cancellations.</p></div>
+            <div class="heading-actions">
+                <button class="button button-primary" type="button" data-create-subscription>
+                    <span aria-hidden="true">＋</span>New subscription
+                </button>
+            </div>
+        </div>
+        <section class="panel page-panel">
+            <div class="page-toolbar">
+                <span class="page-status" id="subscriptionsStatus" role="status">Loading subscriptions…</span>
+                <button class="button button-quiet button-small" type="button" data-refresh-subscriptions>Refresh</button>
+            </div>
+            <div class="table-wrap">
+                <table class="subscriptions-table">
+                    <thead><tr>
+                        <th>Customer</th><th>Plan</th><th>Price</th><th>Billing period</th>
+                        <th>Next billing</th><th>Status</th><th>Actions</th>
+                    </tr></thead>
+                    <tbody id="subscriptionRows"><tr><td colspan="7">Loading subscriptions…</td></tr></tbody>
+                </table>
+            </div>
+        </section>`;
+    void loadSubscriptions();
+}
+
+async function loadSubscriptions() {
+    try {
+        const responses = await Promise.all([
+            fetch("/api/subscriptions"),
+            fetch("/api/customers"),
+            fetch("/api/plans")
+        ]);
+        for (const response of responses) {
+            if (!response.ok) {
+                throw new Error(await apiErrorMessage(response, "Could not load subscription data."));
+            }
+        }
+        const [subscriptions, customers, plans] = await Promise.all(
+            responses.map(response => response.json()));
+        if (activePage !== "subscriptions") return;
+        subscriptionRecords = subscriptions;
+        customerRecords = customers;
+        planRecords = plans;
+        renderSubscriptionRows();
+        const status = document.getElementById("subscriptionsStatus");
+        status.classList.remove("plan-error");
+        status.textContent =
+            `${subscriptions.length} ${subscriptions.length === 1 ? "subscription" : "subscriptions"}`;
+    } catch (error) {
+        if (activePage !== "subscriptions") return;
+        document.getElementById("subscriptionsStatus").textContent = error.message;
+        document.getElementById("subscriptionsStatus").classList.add("plan-error");
+        document.getElementById("subscriptionRows").innerHTML =
+            `<tr><td colspan="7" class="plan-empty">Sign in to load subscriptions in this workspace.</td></tr>`;
+    }
+}
+
+function renderSubscriptionRows() {
+    const rows = document.getElementById("subscriptionRows");
+    if (!rows) return;
+    if (subscriptionRecords.length === 0) {
+        rows.innerHTML = `<tr><td colspan="7" class="plan-empty">
+            No subscriptions yet. Create one for an active customer and plan.</td></tr>`;
+        return;
+    }
+
+    rows.innerHTML = subscriptionRecords.map(subscription => {
+        const canCancel = ["ACTIVE", "PAST_DUE"].includes(subscription.status);
+        const plan = planRecords.find(item => item.id === subscription.planId);
+        const canChangePrice = subscription.status === "ACTIVE"
+            && !subscription.cancelAtPeriodEnd
+            && plan?.active;
+        const billingUnit = {
+            DAILY: "day",
+            WEEKLY: "week",
+            MONTHLY: "month",
+            YEARLY: "year"
+        }[subscription.billingInterval] || subscription.billingInterval.toLowerCase();
+        const billingPeriod =
+            `Every ${subscription.intervalCount} ${billingUnit}${subscription.intervalCount === 1 ? "" : "s"}`;
+        const statusClass = {
+            ACTIVE: "paid",
+            PENDING: "pending",
+            PAST_DUE: "overdue",
+            CANCELED: "neutral"
+        }[subscription.status] || "neutral";
+        const scheduledPrice = subscription.scheduledPrice
+            ? `<small class="subscription-note">Then ${escapeHtml(formatPlanPrice(subscription.scheduledPrice))} from ${escapeHtml(formatPlanDate(subscription.currentPeriodEnd))}</small>`
+            : "";
+        let actions = "";
+        if (canChangePrice) {
+            actions += `<button class="button button-quiet button-small" type="button"
+                data-change-subscription-price="${escapeHtml(subscription.id)}">Change price</button>`;
+        }
+        if (canCancel) {
+            actions += subscription.cancelAtPeriodEnd
+                ? `<button class="button button-quiet button-small" type="button"
+                    data-toggle-subscription-cancel="false" data-subscription-id="${escapeHtml(subscription.id)}">Keep active</button>`
+                : `<button class="button button-quiet button-small" type="button"
+                    data-toggle-subscription-cancel="true" data-subscription-id="${escapeHtml(subscription.id)}">Cancel at period end</button>
+                    <button class="button button-quiet button-small" type="button"
+                    data-cancel-subscription="${escapeHtml(subscription.id)}">Cancel now</button>`;
+        }
+        return `<tr>
+            <td><strong>${escapeHtml(subscription.customerName)}</strong>
+                <small class="subscription-note">${escapeHtml(subscription.customerEmail)}</small>
+            </td>
+            <td>${escapeHtml(subscription.planName)}<small class="subscription-note">${escapeHtml(billingPeriod)}</small></td>
+            <td>${escapeHtml(formatPlanPrice(subscription.currentPrice))}${scheduledPrice}</td>
+            <td>${escapeHtml(formatPlanDate(subscription.currentPeriodStart))}<small class="subscription-note">to ${escapeHtml(formatPlanDate(subscription.currentPeriodEnd))}</small></td>
+            <td>${escapeHtml(formatPlanDate(subscription.nextBillingDate))}</td>
+            <td><span class="status-chip ${statusClass}">${escapeHtml(subscription.status)}</span>
+                ${subscription.cancelAtPeriodEnd ? `<small class="subscription-note">Cancellation scheduled</small>` : ""}
+            </td>
+            <td><div class="subscription-actions">${actions || "—"}</div></td>
+        </tr>`;
+    }).join("");
+}
+
+function renderPlanPage() {
+    content.innerHTML = `<div class="page-heading">
+            <div><h1>Plans</h1><p>Organize your products, billing intervals, and price history.</p></div>
+            <div class="heading-actions">
+                <button class="button button-primary" type="button" data-create-plan>
+                    <span aria-hidden="true">＋</span>Create plan
+                </button>
+            </div>
+        </div>
+        <section class="panel page-panel">
+            <div class="page-toolbar">
+                <span class="page-status" id="plansStatus" role="status">Loading plans…</span>
+                <button class="button button-quiet button-small" type="button" data-refresh-plans>Refresh</button>
+            </div>
+            <div class="table-wrap">
+                <table class="plans-table">
+                    <thead><tr>
+                        <th>Plan</th><th>Billing interval</th><th>Current price</th>
+                        <th>Price history</th><th>Status</th><th>Actions</th>
+                    </tr></thead>
+                    <tbody id="planRows"><tr><td colspan="6">Loading plans…</td></tr></tbody>
+                </table>
+            </div>
+        </section>`;
+    void loadPlans();
+}
+
+async function loadPlans() {
+    try {
+        const response = await fetch("/api/plans");
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not load plans."));
+        }
+        const plans = await response.json();
+        if (activePage !== "plans") return;
+        planRecords = plans;
+        renderPlanRows();
+        const status = document.getElementById("plansStatus");
+        status.classList.remove("plan-error");
+        status.textContent = `${plans.length} ${plans.length === 1 ? "plan" : "plans"}`;
+    } catch (error) {
+        if (activePage !== "plans") return;
+        document.getElementById("plansStatus").textContent = error.message;
+        document.getElementById("plansStatus").classList.add("plan-error");
+        document.getElementById("planRows").innerHTML =
+            `<tr><td colspan="6" class="plan-empty">Sign in to load and manage your plans.</td></tr>`;
+    }
+}
+
+function renderPlanRows() {
+    const rows = document.getElementById("planRows");
+    if (!rows) return;
+    if (planRecords.length === 0) {
+        rows.innerHTML = `<tr><td colspan="6" class="plan-empty">
+            No plans yet. Create a plan, then add its first price.</td></tr>`;
+        return;
+    }
+
+    rows.innerHTML = planRecords.map(plan => {
+        const prices = plan.prices || [];
+        const currentPrice = plan.currentPrice
+            ? formatPlanPrice(plan.currentPrice)
+            : "No active price";
+        const intervalUnit = {
+            DAILY: "day",
+            WEEKLY: "week",
+            MONTHLY: "month",
+            YEARLY: "year"
+        }[plan.billingInterval] || plan.billingInterval.toLowerCase();
+        const interval = `${plan.intervalCount} ${intervalUnit}${plan.intervalCount === 1 ? "" : "s"}`;
+        const history = prices.length
+            ? `<details class="price-history"><summary>${prices.length} ${prices.length === 1 ? "price" : "prices"}</summary>
+                <ul>${prices.map(price => `<li>
+                    <strong>${formatPlanPrice(price)}</strong>
+                    <span>From ${formatPlanDate(price.effectiveFrom)}</span>
+                    <span>Until ${price.effectiveUntil ? formatPlanDate(price.effectiveUntil) : "No end date"}</span>
+                </li>`).join("")}</ul></details>`
+            : "No prices";
+        return `<tr>
+            <td><strong>${escapeHtml(plan.name)}</strong>
+                ${plan.description ? `<small class="plan-description">${escapeHtml(plan.description)}</small>` : ""}
+            </td>
+            <td>Every ${escapeHtml(interval)}</td>
+            <td>${escapeHtml(currentPrice)}</td>
+            <td>${history}</td>
+            <td><span class="status-chip ${plan.active ? "paid" : "neutral"}">${plan.active ? "Active" : "Inactive"}</span></td>
+            <td><div class="plan-actions">
+                <button class="button button-quiet button-small" type="button" data-edit-plan="${escapeHtml(plan.id)}">Edit</button>
+                ${plan.active ? `<button class="button button-quiet button-small" type="button" data-add-plan-price="${escapeHtml(plan.id)}">Add price</button>
+                    <button class="button button-quiet button-small" type="button" data-deactivate-plan="${escapeHtml(plan.id)}">Deactivate</button>` : ""}
+            </div></td>
+        </tr>`;
+    }).join("");
+}
+
+function formatPlanPrice(price) {
+    const formatter = new Intl.NumberFormat(undefined, {
+        style: "currency",
+        currency: price.currency
+    });
+    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits;
+    return formatter.format(price.amountMinor / (10 ** fractionDigits));
+}
+
+function formatPlanDate(value) {
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short"
+    }).format(new Date(value));
+}
+
 function renderIntegrations() {
     return `${heading(pageDetails.integrations.title, pageDetails.integrations.description, pageDetails.integrations.action)}
         <p class="page-description">Manage connections used to process and reconcile customer payments.</p>
@@ -214,6 +558,9 @@ function renderPage(pageId) {
     if (activePage === "overview") content.innerHTML = renderOverview();
     else if (activePage === "integrations") content.innerHTML = renderIntegrations();
     else if (activePage === "settings") content.innerHTML = renderSettings();
+    else if (activePage === "customers") renderCustomerPage();
+    else if (activePage === "plans") renderPlanPage();
+    else if (activePage === "subscriptions") renderSubscriptionPage();
     else content.innerHTML = renderTablePage(activePage);
 }
 
@@ -231,6 +578,182 @@ function openSignUp() {
     signUpMessage.textContent = "";
     signUpMessage.className = "form-message";
     signUpDialog.showModal();
+}
+
+function openPlanDialog(planId = null) {
+    if (!requirePlanManager()) return;
+
+    editingPlanId = planId;
+    planForm.reset();
+    const plan = planId ? planRecords.find(item => item.id === planId) : null;
+    if (plan) {
+        planForm.elements.name.value = plan.name;
+        planForm.elements.description.value = plan.description || "";
+        planForm.elements.billingInterval.value = plan.billingInterval;
+        planForm.elements.intervalCount.value = plan.intervalCount;
+    }
+    document.getElementById("planDialogTitle").textContent = plan ? "Edit plan" : "Create plan";
+    document.getElementById("savePlan").textContent = plan ? "Save changes" : "Create plan";
+    document.getElementById("planMessage").textContent = "";
+    document.getElementById("planMessage").className = "form-message";
+    planDialog.showModal();
+}
+
+function openPriceDialog(planId) {
+    if (!requirePlanManager()) return;
+    selectedPlanId = planId;
+    priceForm.reset();
+    const plan = planRecords.find(item => item.id === planId);
+    const latestPrice = plan?.prices?.[0];
+    const now = new Date();
+    const latestPriceStart = latestPrice ? new Date(latestPrice.effectiveFrom) : null;
+    const defaultStart = latestPriceStart && latestPriceStart >= now
+        ? new Date(latestPriceStart.getTime() + 60000)
+        : now;
+    priceForm.elements.currency.value = latestPrice?.currency || "USD";
+    priceForm.elements.effectiveFrom.value = localDateTimeValue(defaultStart);
+    document.getElementById("priceMessage").textContent = "";
+    document.getElementById("priceMessage").className = "form-message";
+    priceDialog.showModal();
+}
+
+function localDateTimeValue(date) {
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+        .toISOString()
+        .slice(0, 16);
+}
+
+function requirePlanManager() {
+    if (!currentSessionUser) {
+        openSignIn();
+        return false;
+    }
+    if (currentSessionUser.user_role !== "TENANT_MANAGER") {
+        window.alert("Only team managers can create or change plans and prices.");
+        return false;
+    }
+    return true;
+}
+
+function requireCustomerManager() {
+    if (!currentSessionUser) {
+        openSignIn();
+        return false;
+    }
+    if (currentSessionUser.user_role !== "TENANT_MANAGER") {
+        window.alert("Only team managers can create, edit, or archive customers.");
+        return false;
+    }
+    return true;
+}
+
+function requireSubscriptionManager() {
+    if (!currentSessionUser) {
+        openSignIn();
+        return false;
+    }
+    if (currentSessionUser.user_role !== "TENANT_MANAGER") {
+        window.alert("Only team managers can create or change subscriptions.");
+        return false;
+    }
+    return true;
+}
+
+function activePriceAt(plan, atValue) {
+    const at = atValue instanceof Date ? atValue.getTime() : Date.parse(atValue);
+    const latestPrice = (plan?.prices || [])
+        .filter(price => Date.parse(price.effectiveFrom) <= at)
+        .sort((left, right) =>
+            Date.parse(right.effectiveFrom) - Date.parse(left.effectiveFrom))[0];
+    if (!latestPrice || (latestPrice.effectiveUntil
+            && Date.parse(latestPrice.effectiveUntil) <= at)) {
+        return null;
+    }
+    return latestPrice;
+}
+
+function openSubscriptionDialog() {
+    if (!requireSubscriptionManager()) return;
+
+    subscriptionForm.reset();
+    const customerSelect = subscriptionForm.elements.customerId;
+    const activeCustomers = customerRecords.filter(customer => customer.status === "ACTIVE");
+    customerSelect.innerHTML = activeCustomers.length
+        ? activeCustomers.map(customer => `<option value="${escapeHtml(customer.id)}">${escapeHtml(`${customer.firstName} ${customer.lastName}`)} · ${escapeHtml(customer.email)}</option>`).join("")
+        : `<option value="">No active customers</option>`;
+
+    const now = new Date();
+    const availablePlans = planRecords.filter(plan =>
+        plan.active && activePriceAt(plan, now));
+    const planSelect = subscriptionForm.elements.planId;
+    planSelect.innerHTML = availablePlans.length
+        ? availablePlans.map(plan => `<option value="${escapeHtml(plan.id)}">${escapeHtml(plan.name)}</option>`).join("")
+        : `<option value="">No active plans with current prices</option>`;
+    updateSubscriptionCreatePrices();
+
+    const message = document.getElementById("subscriptionMessage");
+    message.textContent = activeCustomers.length && availablePlans.length
+        ? "New subscriptions start as pending until their first payment is confirmed."
+        : "Add an active customer and a plan with a currently effective price first.";
+    message.className = "form-message";
+    subscriptionDialog.showModal();
+}
+
+function updateSubscriptionCreatePrices() {
+    const plan = planRecords.find(item => item.id === subscriptionForm.elements.planId.value);
+    const price = activePriceAt(plan, new Date());
+    const priceSelect = subscriptionForm.elements.planPriceId;
+    priceSelect.innerHTML = price
+        ? `<option value="${escapeHtml(price.id)}">${escapeHtml(formatPlanPrice(price))} · effective ${escapeHtml(formatPlanDate(price.effectiveFrom))}</option>`
+        : `<option value="">No price effective now</option>`;
+}
+
+function openSubscriptionPriceDialog(subscriptionId) {
+    if (!requireSubscriptionManager()) return;
+    const subscription = subscriptionRecords.find(item => item.id === subscriptionId);
+    if (!subscription) return;
+    const plan = planRecords.find(item => item.id === subscription.planId);
+    const price = activePriceAt(plan, subscription.currentPeriodEnd);
+    selectedSubscriptionId = subscriptionId;
+    priceChangeForm.reset();
+    const priceSelect = priceChangeForm.elements.planPriceId;
+    priceSelect.innerHTML = price
+        ? `<option value="${escapeHtml(price.id)}">${escapeHtml(formatPlanPrice(price))} · effective ${escapeHtml(formatPlanDate(price.effectiveFrom))}</option>`
+        : `<option value="">No price is effective at the next billing date</option>`;
+    document.getElementById("priceChangeEffectiveAt").textContent =
+        `Any selected price will take effect at ${formatPlanDate(subscription.currentPeriodEnd)}.`;
+    const message = document.getElementById("priceChangeMessage");
+    message.textContent = price
+        ? "Price changes apply next period; the current period keeps its existing price."
+        : "Add a plan price effective at the next billing date before scheduling a change.";
+    message.className = "form-message";
+    document.getElementById("saveSubscriptionPrice").disabled = !price;
+    priceChangeDialog.showModal();
+}
+
+function openCustomerDialog(customerId = null) {
+    if (!requireCustomerManager()) return;
+
+    editingCustomerId = customerId;
+    customerForm.reset();
+    const customer = customerId
+        ? customerRecords.find(item => item.id === customerId)
+        : null;
+    if (customer) {
+        customerForm.elements.firstName.value = customer.firstName;
+        customerForm.elements.lastName.value = customer.lastName;
+        customerForm.elements.email.value = customer.email;
+        customerForm.elements.phone.value = customer.phone || "";
+        customerForm.elements.companyName.value = customer.companyName || "";
+    }
+    document.getElementById("customerDialogTitle").textContent =
+        customer ? "Edit customer" : "Add customer";
+    document.getElementById("saveCustomer").textContent =
+        customer ? "Save changes" : "Add customer";
+    const message = document.getElementById("customerMessage");
+    message.textContent = "";
+    message.className = "form-message";
+    customerDialog.showModal();
 }
 
 function updateSessionUI(user) {
@@ -252,6 +775,9 @@ function updateSessionUI(user) {
         userButton.setAttribute("aria-label", "Sign in");
         topButton.textContent = "Sign in";
     }
+    if (activePage === "customers") void loadCustomers();
+    if (activePage === "plans") void loadPlans();
+    if (activePage === "subscriptions") void loadSubscriptions();
 }
 
 async function restoreSession() {
@@ -272,6 +798,90 @@ async function signOut() {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     if (!response.ok) throw new Error("Sign out failed.");
     updateSessionUI(null);
+}
+
+async function deactivatePlan(planId) {
+    if (!requirePlanManager()) return;
+    const plan = planRecords.find(item => item.id === planId);
+    if (!plan || !window.confirm(`Deactivate "${plan.name}"? Existing subscriptions will be unchanged.`)) {
+        return;
+    }
+    try {
+        const response = await fetchWithCsrf(`/api/plans/${encodeURIComponent(planId)}/deactivate`, {
+            method: "PATCH"
+        });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not deactivate the plan."));
+        }
+        await loadPlans();
+    } catch (error) {
+        window.alert(error.message);
+    }
+}
+
+async function archiveCustomer(customerId) {
+    if (!requireCustomerManager()) return;
+    const customer = customerRecords.find(item => item.id === customerId);
+    if (!customer || !window.confirm(
+        `Archive "${customer.firstName} ${customer.lastName}"? Their billing history will be preserved.`)) {
+        return;
+    }
+    try {
+        const response = await fetchWithCsrf(
+            `/api/customers/${encodeURIComponent(customerId)}/archive`,
+            { method: "PATCH" });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not archive the customer."));
+        }
+        await loadCustomers();
+    } catch (error) {
+        window.alert(error.message);
+    }
+}
+
+async function setSubscriptionCancellation(subscriptionId, enabled) {
+    if (!requireSubscriptionManager()) return;
+    const subscription = subscriptionRecords.find(item => item.id === subscriptionId);
+    if (!subscription) return;
+    if (enabled && !window.confirm(
+        `Cancel ${subscription.customerName}'s subscription at the end of the current billing period?`)) {
+        return;
+    }
+    try {
+        const response = await fetchWithCsrf(
+            `/api/subscriptions/${encodeURIComponent(subscriptionId)}/cancel-at-period-end`,
+            {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled })
+            });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not update cancellation settings."));
+        }
+        await loadSubscriptions();
+    } catch (error) {
+        window.alert(error.message);
+    }
+}
+
+async function cancelSubscriptionImmediately(subscriptionId) {
+    if (!requireSubscriptionManager()) return;
+    const subscription = subscriptionRecords.find(item => item.id === subscriptionId);
+    if (!subscription || !window.confirm(
+        `Cancel ${subscription.customerName}'s subscription immediately? This cannot be undone.`)) {
+        return;
+    }
+    try {
+        const response = await fetchWithCsrf(
+            `/api/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`,
+            { method: "POST" });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not cancel the subscription."));
+        }
+        await loadSubscriptions();
+    } catch (error) {
+        window.alert(error.message);
+    }
 }
 
 nav.addEventListener("click", event => {
@@ -334,6 +944,72 @@ content.addEventListener("click", event => {
         teamDialog.showModal();
         return;
     }
+    if (event.target.closest("[data-create-plan]")) {
+        openPlanDialog();
+        return;
+    }
+    if (event.target.closest("[data-create-customer]")) {
+        openCustomerDialog();
+        return;
+    }
+    if (event.target.closest("[data-create-subscription]")) {
+        openSubscriptionDialog();
+        return;
+    }
+    if (event.target.closest("[data-refresh-subscriptions]")) {
+        void loadSubscriptions();
+        return;
+    }
+    const changeSubscriptionPriceButton = event.target.closest("[data-change-subscription-price]");
+    if (changeSubscriptionPriceButton) {
+        openSubscriptionPriceDialog(changeSubscriptionPriceButton.dataset.changeSubscriptionPrice);
+        return;
+    }
+    const cancellationButton = event.target.closest("[data-toggle-subscription-cancel]");
+    if (cancellationButton) {
+        void setSubscriptionCancellation(
+            cancellationButton.dataset.subscriptionId,
+            cancellationButton.dataset.toggleSubscriptionCancel === "true");
+        return;
+    }
+    const cancelSubscriptionButton = event.target.closest("[data-cancel-subscription]");
+    if (cancelSubscriptionButton) {
+        void cancelSubscriptionImmediately(cancelSubscriptionButton.dataset.cancelSubscription);
+        return;
+    }
+    const editCustomerButton = event.target.closest("[data-edit-customer]");
+    if (editCustomerButton) {
+        openCustomerDialog(editCustomerButton.dataset.editCustomer);
+        return;
+    }
+    const archiveCustomerButton = event.target.closest("[data-archive-customer]");
+    if (archiveCustomerButton) {
+        void archiveCustomer(archiveCustomerButton.dataset.archiveCustomer);
+        return;
+    }
+    if (event.target.closest("[data-refresh-customers]")) {
+        void loadCustomers();
+        return;
+    }
+    const editPlanButton = event.target.closest("[data-edit-plan]");
+    if (editPlanButton) {
+        openPlanDialog(editPlanButton.dataset.editPlan);
+        return;
+    }
+    const addPriceButton = event.target.closest("[data-add-plan-price]");
+    if (addPriceButton) {
+        openPriceDialog(addPriceButton.dataset.addPlanPrice);
+        return;
+    }
+    const deactivateButton = event.target.closest("[data-deactivate-plan]");
+    if (deactivateButton) {
+        void deactivatePlan(deactivateButton.dataset.deactivatePlan);
+        return;
+    }
+    if (event.target.closest("[data-refresh-plans]")) {
+        void loadPlans();
+        return;
+    }
     const pageButton = event.target.closest("[data-page]");
     if (pageButton) {
         renderPage(pageButton.dataset.page);
@@ -345,6 +1021,12 @@ content.addEventListener("click", event => {
 });
 
 document.getElementById("cancelTeamUser").addEventListener("click", () => teamDialog.close());
+document.getElementById("cancelCustomer").addEventListener("click", () => customerDialog.close());
+document.getElementById("cancelSubscription").addEventListener("click", () => subscriptionDialog.close());
+document.getElementById("cancelSubscriptionPrice").addEventListener("click", () => priceChangeDialog.close());
+document.getElementById("cancelPlan").addEventListener("click", () => planDialog.close());
+document.getElementById("cancelPrice").addEventListener("click", () => priceDialog.close());
+subscriptionForm.elements.planId.addEventListener("change", updateSubscriptionCreatePrices);
 
 document.addEventListener("click", event => {
     if (event.target.closest("[data-not-implemented]")) {
@@ -452,6 +1134,87 @@ signInForm.addEventListener("submit", async event => {
     }
 });
 
+planForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requirePlanManager()) return;
+    const submit = document.getElementById("savePlan");
+    const formData = new FormData(planForm);
+    const request = {
+        name: formData.get("name"),
+        description: formData.get("description"),
+        billingInterval: formData.get("billingInterval"),
+        intervalCount: Number(formData.get("intervalCount"))
+    };
+
+    submit.disabled = true;
+    submit.textContent = "Saving plan…";
+    const message = document.getElementById("planMessage");
+    message.textContent = "";
+    message.className = "form-message";
+
+    try {
+        const response = await fetchWithCsrf(
+            editingPlanId ? `/api/plans/${encodeURIComponent(editingPlanId)}` : "/api/plans",
+            {
+                method: editingPlanId ? "PUT" : "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(request)
+            });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not save the plan."));
+        }
+        planDialog.close();
+        await loadPlans();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = editingPlanId ? "Save changes" : "Create plan";
+    }
+});
+
+priceForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requirePlanManager()) return;
+    const submit = document.getElementById("savePrice");
+    const formData = new FormData(priceForm);
+    const effectiveUntil = formData.get("effectiveUntil");
+    const request = {
+        amount: formData.get("amount"),
+        currency: formData.get("currency"),
+        effectiveFrom: new Date(formData.get("effectiveFrom")).toISOString(),
+        effectiveUntil: effectiveUntil ? new Date(effectiveUntil).toISOString() : null
+    };
+
+    submit.disabled = true;
+    submit.textContent = "Adding price…";
+    const message = document.getElementById("priceMessage");
+    message.textContent = "";
+    message.className = "form-message";
+
+    try {
+        const response = await fetchWithCsrf(
+            `/api/plans/${encodeURIComponent(selectedPlanId)}/prices`,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(request)
+            });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not add the price."));
+        }
+        priceDialog.close();
+        await loadPlans();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Add price";
+    }
+});
+
 teamUserForm.addEventListener("submit", async event => {
     event.preventDefault();
     if (!currentSessionUser || currentSessionUser.user_role !== "TENANT_ADMIN") {
@@ -506,6 +1269,116 @@ teamUserForm.addEventListener("submit", async event => {
     } finally {
         submit.disabled = false;
         submit.textContent = "Create user";
+    }
+});
+
+customerForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requireCustomerManager()) return;
+
+    const submit = document.getElementById("saveCustomer");
+    const formData = new FormData(customerForm);
+    const request = {
+        firstName: formData.get("firstName"),
+        lastName: formData.get("lastName"),
+        email: formData.get("email"),
+        phone: formData.get("phone"),
+        companyName: formData.get("companyName")
+    };
+    const message = document.getElementById("customerMessage");
+    submit.disabled = true;
+    submit.textContent = "Saving customer…";
+    message.textContent = "";
+    message.className = "form-message";
+
+    try {
+        const response = await fetchWithCsrf(
+            editingCustomerId
+                ? `/api/customers/${encodeURIComponent(editingCustomerId)}`
+                : "/api/customers",
+            {
+                method: editingCustomerId ? "PUT" : "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(request)
+            });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not save the customer."));
+        }
+        customerDialog.close();
+        await loadCustomers();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = editingCustomerId ? "Save changes" : "Add customer";
+    }
+});
+
+subscriptionForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requireSubscriptionManager()) return;
+
+    const submit = document.getElementById("saveSubscription");
+    const request = {
+        customerId: subscriptionForm.elements.customerId.value,
+        planId: subscriptionForm.elements.planId.value,
+        planPriceId: subscriptionForm.elements.planPriceId.value
+    };
+    const message = document.getElementById("subscriptionMessage");
+    submit.disabled = true;
+    submit.textContent = "Creating subscription…";
+    message.textContent = "";
+    message.className = "form-message";
+
+    try {
+        const response = await fetchWithCsrf("/api/subscriptions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(request)
+        });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not create the subscription."));
+        }
+        subscriptionDialog.close();
+        await loadSubscriptions();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Create subscription";
+    }
+});
+
+priceChangeForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!requireSubscriptionManager()) return;
+
+    const submit = document.getElementById("saveSubscriptionPrice");
+    const message = document.getElementById("priceChangeMessage");
+    submit.disabled = true;
+    submit.textContent = "Scheduling change…";
+    message.className = "form-message";
+    try {
+        const response = await fetchWithCsrf(
+            `/api/subscriptions/${encodeURIComponent(selectedSubscriptionId)}/price`,
+            {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ planPriceId: priceChangeForm.elements.planPriceId.value })
+            });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not schedule the price change."));
+        }
+        priceChangeDialog.close();
+        await loadSubscriptions();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Schedule change";
     }
 });
 

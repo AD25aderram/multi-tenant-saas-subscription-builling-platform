@@ -161,5 +161,147 @@
         </div>
     </form>
 </dialog>
+
+<dialog class="sign-in-dialog customer-dialog" id="customerDialog" aria-labelledby="customerDialogTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close customer dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Customer details</span>
+        <h2 id="customerDialogTitle">Add customer</h2>
+        <p>Customer records belong to your workspace and retain billing history when archived.</p>
+    </div>
+    <form id="customerForm" class="sign-in-form">
+        <div class="field-grid">
+            <div>
+                <label for="customerFirstName">First name</label>
+                <input id="customerFirstName" name="firstName" maxlength="100" autocomplete="given-name" required>
+            </div>
+            <div>
+                <label for="customerLastName">Last name</label>
+                <input id="customerLastName" name="lastName" maxlength="100" autocomplete="family-name" required>
+            </div>
+        </div>
+        <label for="customerEmail">Email address</label>
+        <input id="customerEmail" name="email" type="email" maxlength="254" autocomplete="email" required>
+        <label for="customerPhone">Phone (optional)</label>
+        <input id="customerPhone" name="phone" type="tel" maxlength="30" autocomplete="tel">
+        <label for="customerCompany">Company (optional)</label>
+        <input id="customerCompany" name="companyName" maxlength="150" autocomplete="organization">
+        <p class="form-message" id="customerMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelCustomer" type="button">Cancel</button>
+            <button class="button button-primary" id="saveCustomer" type="submit">Add customer</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog plan-dialog" id="subscriptionDialog" aria-labelledby="subscriptionDialogTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close subscription dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Subscription setup</span>
+        <h2 id="subscriptionDialogTitle">New subscription</h2>
+        <p>Choose an active customer, plan, and price. New subscriptions stay pending until first payment is confirmed.</p>
+    </div>
+    <form id="subscriptionForm" class="sign-in-form">
+        <label for="subscriptionCustomer">Customer</label>
+        <select id="subscriptionCustomer" name="customerId" required></select>
+        <label for="subscriptionPlan">Plan</label>
+        <select id="subscriptionPlan" name="planId" required></select>
+        <label for="subscriptionPlanPrice">Currently effective price</label>
+        <select id="subscriptionPlanPrice" name="planPriceId" required></select>
+        <p class="form-message" id="subscriptionMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelSubscription" type="button">Cancel</button>
+            <button class="button button-primary" id="saveSubscription" type="submit">Create subscription</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog plan-dialog" id="priceChangeDialog" aria-labelledby="priceChangeTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close price change dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Subscription pricing</span>
+        <h2 id="priceChangeTitle">Schedule price change</h2>
+        <p>Price changes apply at the next billing period. The current period keeps its existing price.</p>
+    </div>
+    <form id="priceChangeForm" class="sign-in-form">
+        <label for="subscriptionNewPrice">Price effective next period</label>
+        <select id="subscriptionNewPrice" name="planPriceId" required></select>
+        <p class="form-footnote" id="priceChangeEffectiveAt"></p>
+        <p class="form-message" id="priceChangeMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelSubscriptionPrice" type="button">Cancel</button>
+            <button class="button button-primary" id="saveSubscriptionPrice" type="submit">Schedule change</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog plan-dialog" id="planDialog" aria-labelledby="planDialogTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close plan dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Plan setup</span>
+        <h2 id="planDialogTitle">Create plan</h2>
+        <p>Define a plan's name and billing schedule. Add prices separately to preserve price history.</p>
+    </div>
+    <form id="planForm" class="sign-in-form">
+        <label for="planName">Plan name</label>
+        <input id="planName" name="name" maxlength="100" required>
+        <label for="planDescription">Description</label>
+        <textarea id="planDescription" name="description" rows="3"></textarea>
+        <div class="field-grid">
+            <div>
+                <label for="planInterval">Billing interval</label>
+                <select id="planInterval" name="billingInterval" required>
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="MONTHLY" selected>Monthly</option>
+                    <option value="YEARLY">Yearly</option>
+                </select>
+            </div>
+            <div>
+                <label for="planIntervalCount">Every</label>
+                <input id="planIntervalCount" name="intervalCount" type="number" min="1" step="1" value="1" required>
+            </div>
+        </div>
+        <p class="form-message" id="planMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelPlan" type="button">Cancel</button>
+            <button class="button button-primary" id="savePlan" type="submit">Create plan</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog plan-dialog" id="priceDialog" aria-labelledby="priceDialogTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close price dialog">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Price history</span>
+        <h2 id="priceDialogTitle">Add plan price</h2>
+        <p>A new price is added as a version; existing price records are never overwritten.</p>
+    </div>
+    <form id="priceForm" class="sign-in-form">
+        <label for="priceAmount">Price amount</label>
+        <input id="priceAmount" name="amount" type="number" min="0" step="any" required>
+        <label for="priceCurrency">Currency (ISO 4217)</label>
+        <input id="priceCurrency" name="currency" maxlength="3" pattern="[A-Za-z]{3}" value="USD" required>
+        <label for="priceEffectiveFrom">Effective from</label>
+        <input id="priceEffectiveFrom" name="effectiveFrom" type="datetime-local" required>
+        <label for="priceEffectiveUntil">Effective until (optional)</label>
+        <input id="priceEffectiveUntil" name="effectiveUntil" type="datetime-local">
+        <p class="form-message" id="priceMessage" role="status" aria-live="polite"></p>
+        <div class="team-form-actions">
+            <button class="button button-quiet" id="cancelPrice" type="button">Cancel</button>
+            <button class="button button-primary" id="savePrice" type="submit">Add price</button>
+        </div>
+    </form>
+</dialog>
 </body>
 </html>

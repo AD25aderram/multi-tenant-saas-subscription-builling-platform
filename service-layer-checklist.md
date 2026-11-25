@@ -69,33 +69,37 @@ refresh token is stored as a SHA-256 hash and rotated on use. Set
 `AUTH_COOKIE_SECURE=false` only for local HTTP development; production should
 use HTTPS and the secure-cookie default.
 
+Identity audit entries cover successful sign-ins, failed sign-ins for known
+tenants, refresh-token rotation and rejection of expired/revoked tokens, and
+logout. Failed attempts do not store passwords, tokens, or the submitted email.
+
 ### 3. Customer management (`CustomerService`)
 
-- [ ] Create, update, archive, and list customers within the current tenant.
-- [ ] Reject attempts to read or change a customer belonging to another tenant.
+- [x] Create, update, archive, and list customers within the current tenant.
+- [x] Reject attempts to read or change a customer belonging to another tenant.
 
 **Complete when:** customer operations are covered by tenant-isolation tests.
 
 ### 4. Plans and price history (`PlanService`)
 
-- [ ] Create and update plans, add prices with effective dates, and deactivate
+- [x] Create and update plans, add prices with effective dates, and deactivate
   plans.
-- [ ] Preserve historical prices; do not rewrite a price already used by a
+- [x] Preserve historical prices; do not rewrite a price already used by a
   subscription or invoice.
-- [ ] Validate that selected prices are active for the relevant time period.
+- [x] Validate that selected prices are active for the relevant time period.
 
 **Complete when:** price selection and effective-date rules are tested.
 
 ### 5. Customer subscriptions (`SubscriptionService`)
 
-- [ ] Subscribe a tenant's customer to an active plan and valid price belonging
+- [x] Subscribe a tenant's customer to an active plan and valid price belonging
   to the same tenant.
-- [ ] Support price changes and cancellation, including
+- [x] Support price changes and cancellation, including
   `cancel_at_period_end`.
-- [ ] Enforce the documented subscription state transitions.
+- [x] Enforce the documented subscription state transitions.
 
-**Complete when:** tests cover cross-tenant combinations, invalid transitions,
-price changes, and cancellation behavior.
+**Complete:** integration tests cover cross-tenant combinations, invalid
+transitions, price changes, and immediate and end-of-period cancellation.
 
 ### 6. Billing and invoices (`BillingService`)
 

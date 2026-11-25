@@ -101,4 +101,67 @@ by `GET /api/auth/csrf` (`XSRF-TOKEN` cookie and `X-XSRF-TOKEN` header).
 New users may be assigned `TENANT_MANAGER` or `TENANT_ACCOUNTANT`. The route
 returns `403 Forbidden` when the access-token roles do not include
 `TENANT_ADMIN`; tenant admins cannot create other tenant admins.
+
+## Plan and price management
+
+Authenticated workspace users can view their tenant's plans from the Plans
+page. Only users with the `TENANT_MANAGER` role can create, edit, or deactivate
+plans and add prices. The API supports `GET` and `POST /api/plans`,
+`PUT /api/plans/{planId}`, `PATCH /api/plans/{planId}/deactivate`, and
+`POST /api/plans/{planId}/prices`. Mutating requests use the access-token cookie
+and CSRF header described above; non-manager mutations receive `403 Forbidden`.
+
+Plan prices are added as new versions and cannot be edited in place. Amounts
+are entered in major currency units and converted to minor units using the
+currency's ISO 4217 precision. Effective dates are ISO-8601 instants; a price
+must start after the plan's latest price. The latest price whose start time is
+at or before the requested instant is selected; its end time, when present, is
+exclusive. Older price records are not rewritten or reactivated. A selected
+price can be checked for an instant with
+`GET /api/plans/{planId}/prices/{priceId}/validate?at=<instant>`.
+
+## Customer management
+
+Authenticated workspace users can list and view customers in their own tenant
+with `GET /api/customers` and `GET /api/customers/{customerId}`. Only users with
+the `TENANT_MANAGER` role can create, edit, or archive customers:
+`POST /api/customers`, `PUT /api/customers/{customerId}`, and
+`PATCH /api/customers/{customerId}/archive`. The tenant is always derived from
+the access-token JWT; customer requests cannot select a tenant. Mutations
+require the CSRF cookie and header described above. Non-manager mutations
+receive `403 Forbidden`, and customer IDs outside the current tenant are
+treated as not found.
+
+Create and update requests accept `firstName`, `lastName`, `email`, and optional
+`phone` and `companyName` fields. Email addresses are normalized to lowercase
+and must be unique within the tenant. Archiving is a soft status change that
+preserves customer billing history.
+
+## Customer subscriptions
+
+Authenticated workspace users can list and view their tenant's subscriptions
+with `GET /api/subscriptions` and `GET /api/subscriptions/{subscriptionId}`.
+Only `TENANT_MANAGER` users can create subscriptions, schedule price changes,
+or cancel them. The mutation routes are `POST /api/subscriptions`,
+`PATCH /api/subscriptions/{subscriptionId}/price`,
+`PATCH /api/subscriptions/{subscriptionId}/cancel-at-period-end`, and
+`POST /api/subscriptions/{subscriptionId}/cancel`. Mutations require the CSRF
+cookie and header described above. Tenant scope is derived from the JWT, and
+cross-tenant customer, plan, price, or subscription IDs are not found.
+
+Creating a subscription requires `customerId`, `planId`, and `planPriceId`.
+The customer must be active, the plan must be active, and the selected price
+must be the effective price for that plan at the subscription start time.
+New subscriptions enter `PENDING` and become `ACTIVE` only after a confirmed
+first payment. The service also supports `ACTIVE` to `PAST_DUE` and payment
+recovery back to `ACTIVE`; those payment-driven transitions are service-level
+operations for the billing/webhook layer, not public endpoints.
+
+Price changes are scheduled for the next billing boundary and do not rewrite
+the current period or its price. The selected price must be effective at that
+boundary. At period end, the service applies the scheduled price or transitions
+a subscription with `cancelAtPeriodEnd` to `CANCELED`. Immediate cancellation
+is also supported for active and past-due subscriptions. Canceled subscriptions
+are terminal. The billing interval is snapshotted when the subscription is
+created so later plan edits do not change its billing cadence.
  
