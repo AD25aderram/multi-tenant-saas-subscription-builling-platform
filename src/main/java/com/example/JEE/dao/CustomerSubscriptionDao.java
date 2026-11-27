@@ -24,6 +24,6 @@ public interface CustomerSubscriptionDao extends JpaRepository<CustomerSubscript
             @Param("subscriptionId") UUID subscriptionId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from CustomerSubscription s where s.tenant.id = :tenantId and s.status = 'ACTIVE' and s.nextBillingDate <= :now")
-    List<CustomerSubscription> findDueForBilling(@Param("tenantId") UUID tenantId, @Param("now") Instant now);
+    @Query("select s from CustomerSubscription s where s.status = 'ACTIVE' and s.nextBillingDate <= :now order by s.nextBillingDate")
+    List<CustomerSubscription> findDueForBilling(@Param("now") Instant now);
 }

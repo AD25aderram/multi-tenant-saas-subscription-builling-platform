@@ -17,7 +17,6 @@ import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -33,6 +32,7 @@ public class SubscriptionService {
     private final CustomerDao customerDao;
     private final PlanDao planDao;
     private final PlanPriceDao planPriceDao;
+    private final BillingService billingService;
     private final CurrentTenantProvider currentTenantProvider;
 
     public SubscriptionService(
@@ -40,11 +40,13 @@ public class SubscriptionService {
             CustomerDao customerDao,
             PlanDao planDao,
             PlanPriceDao planPriceDao,
+            BillingService billingService,
             CurrentTenantProvider currentTenantProvider) {
         this.subscriptionDao = subscriptionDao;
         this.customerDao = customerDao;
         this.planDao = planDao;
         this.planPriceDao = planPriceDao;
+        this.billingService = billingService;
         this.currentTenantProvider = currentTenantProvider;
     }
 
@@ -82,7 +84,7 @@ public class SubscriptionService {
         PlanPrice price = requirePriceForPlan(tenantId, plan.getId(), request.planPriceId());
         requireEffectivePrice(tenantId, plan.getId(), price, start);
         int anchorDay = start.atZone(ZoneOffset.UTC).getDayOfMonth();
-        Instant periodEnd = nextPeriodEnd(
+        Instant periodEnd = BillingPeriodCalculator.nextPeriodEnd(
                 start, plan.getBillingInterval(), plan.getIntervalCount(), anchorDay);
 
         CustomerSubscription subscription = new CustomerSubscription();
@@ -98,7 +100,9 @@ public class SubscriptionService {
         subscription.setCurrentPeriodStart(start);
         subscription.setCurrentPeriodEnd(periodEnd);
         subscription.setNextBillingDate(periodEnd);
-        return toResponse(subscriptionDao.save(subscription));
+        CustomerSubscription savedSubscription = subscriptionDao.save(subscription);
+        billingService.createInitialInvoice(savedSubscription);
+        return toResponse(savedSubscription);
     }
 
     @Transactional
@@ -205,7 +209,7 @@ public class SubscriptionService {
             subscription.setPlanPrice(subscription.getScheduledPlanPrice());
             subscription.setScheduledPlanPrice(null);
         }
-        Instant nextEnd = nextPeriodEnd(
+        Instant nextEnd = BillingPeriodCalculator.nextPeriodEnd(
                 nextStart,
                 subscription.getBillingInterval(),
                 subscription.getIntervalCount(),
@@ -251,21 +255,6 @@ public class SubscriptionService {
             throw new BusinessRuleViolationException(
                     "The selected price is not effective at the selected time");
         }
-    }
-
-    private Instant nextPeriodEnd(Instant periodStart, String interval, int count, int anchorDay) {
-        ZonedDateTime start = periodStart.atZone(ZoneOffset.UTC);
-        ZonedDateTime end = switch (interval) {
-            case "DAILY" -> start.plusDays(count);
-            case "WEEKLY" -> start.plusWeeks(count);
-            case "MONTHLY" -> start.plusMonths(count);
-            case "YEARLY" -> start.plusYears(count);
-            default -> throw new BusinessRuleViolationException("Unsupported billing interval");
-        };
-        if ("MONTHLY".equals(interval) || "YEARLY".equals(interval)) {
-            end = end.withDayOfMonth(Math.min(anchorDay, end.toLocalDate().lengthOfMonth()));
-        }
-        return end.toInstant();
     }
 
     private SubscriptionResponse toResponse(CustomerSubscription subscription) {

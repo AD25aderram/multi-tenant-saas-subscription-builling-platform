@@ -103,15 +103,16 @@ transitions, price changes, and immediate and end-of-period cancellation.
 
 ### 6. Billing and invoices (`BillingService`)
 
-- [ ] Find subscriptions due for billing.
-- [ ] Create one invoice per subscription and billing period.
-- [ ] Snapshot the selected plan price into invoice line items.
-- [ ] Mark overdue invoices and support voiding.
-- [ ] Use transactions, locking, and the database uniqueness constraint to
+- [x] Create the first invoice when a subscription starts and find renewals due
+  for billing with an hourly scheduled job.
+- [x] Create one invoice per subscription and billing period.
+- [x] Snapshot the selected plan price into invoice line items.
+- [x] Mark overdue invoices and support voiding.
+- [x] Use transactions, locking, and the database uniqueness constraint to
   prevent duplicate invoices when jobs overlap or retry.
 
-**Complete when:** repeating or running billing jobs concurrently cannot
-create duplicate invoices.
+**Complete:** integration tests cover initial and renewal invoices, repeated
+billing runs, overdue status, and past-due subscriptions.
 
 ### 7. Stripe Connect and payment attempts
 (`StripeConnectService`, `PaymentService`)

@@ -7,10 +7,12 @@ import com.example.JEE.entity.Plan;
 import com.example.JEE.entity.PlanPrice;
 import com.example.JEE.entity.Customer;
 import com.example.JEE.entity.CustomerSubscription;
+import com.example.JEE.entity.Invoice;
 import com.example.JEE.entity.AuditLog;
 import com.example.JEE.entity.UserRole;
 import com.example.JEE.entity.UserRoleId;
 import com.example.JEE.dao.AuditLogDao;
+import com.example.JEE.dao.InvoiceDao;
 import com.example.JEE.dto.TenantSignUpRequest;
 import com.example.JEE.dto.TenantSignUpResult;
 import com.example.JEE.dto.UserSignInRequest;
@@ -23,6 +25,7 @@ import com.example.JEE.services.TenantSignUpService;
 import com.example.JEE.services.AuthenticatedSession;
 import com.example.JEE.services.JwtTokenService;
 import com.example.JEE.services.SubscriptionService;
+import com.example.JEE.services.BillingService;
 import com.example.JEE.services.exception.InvalidCredentialsException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
@@ -47,6 +50,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -105,6 +111,12 @@ class JeeApplicationTests {
 
 	@Autowired
 	private SubscriptionService subscriptionService;
+
+	@Autowired
+	private BillingService billingService;
+
+	@Autowired
+	private InvoiceDao invoiceDao;
 
 	private static String generateJwtSecret() {
 		byte[] secret = new byte[32];
@@ -1104,6 +1116,8 @@ class JeeApplicationTests {
 				.andReturn();
 		String subscriptionId =
 				JsonPath.read(createSubscription.getResponse().getContentAsString(), "$.id");
+		assertEquals(1, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
+				UUID.fromString(subscriptionId)).size());
 		String initialPeriodEnd =
 				JsonPath.read(createSubscription.getResponse().getContentAsString(), "$.currentPeriodEnd");
 
@@ -1118,6 +1132,9 @@ class JeeApplicationTests {
 				.andReturn();
 		String secondSubscriptionId =
 				JsonPath.read(createSecondSubscription.getResponse().getContentAsString(), "$.id");
+		mockMvc.perform(get("/api/invoices").cookie(managerAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2));
 		mockMvc.perform(post("/api/subscriptions/{subscriptionId}/cancel", secondSubscriptionId)
 						.cookie(managerAccessCookie, csrfCookie)
 						.header("X-XSRF-TOKEN", csrfToken))
@@ -1254,6 +1271,94 @@ class JeeApplicationTests {
 				CustomerSubscription.class, UUID.fromString(subscriptionId));
 		assertEquals(registration.tenantId(), savedSubscription.getTenant().getId());
 		assertEquals("CANCELED", savedSubscription.getStatus());
+	}
+
+	@Test
+	@Transactional
+	void createsInitialAndRenewalInvoicesIdempotentlyAndMarksOverdue() {
+		Instant now = Instant.now();
+		Instant periodStart = now.minus(45, ChronoUnit.DAYS);
+		Instant periodEnd = now.minus(15, ChronoUnit.DAYS);
+
+		Tenant tenant = new Tenant();
+		tenant.setName("Billing Test Tenant");
+		tenant.setSlug("billing-" + UUID.randomUUID());
+		tenant.setEmail("billing-" + UUID.randomUUID() + "@example.com");
+		tenant.setCountry("US");
+		tenant.setCurrency("USD");
+		tenant.setTimezone("UTC");
+		entityManager.persist(tenant);
+		entityManager.flush();
+
+		Customer customer = new Customer();
+		customer.setTenant(tenant);
+		customer.setFirstName("Billing");
+		customer.setLastName("Customer");
+		customer.setEmail("customer-" + UUID.randomUUID() + "@example.com");
+		entityManager.persist(customer);
+
+		Plan plan = new Plan();
+		plan.setTenant(tenant);
+		plan.setName("Monthly plan");
+		plan.setDescription("");
+		plan.setBillingInterval("MONTHLY");
+		plan.setIntervalCount(1);
+		entityManager.persist(plan);
+		entityManager.flush();
+
+		PlanPrice price = new PlanPrice();
+		price.setTenant(tenant);
+		price.setPlan(plan);
+		price.setAmountMinor(2500);
+		price.setCurrency("USD");
+		price.setEffectiveFrom(periodStart.minus(1, ChronoUnit.DAYS));
+		entityManager.persist(price);
+		entityManager.flush();
+
+		CustomerSubscription subscription = new CustomerSubscription();
+		subscription.setTenant(tenant);
+		subscription.setCustomer(customer);
+		subscription.setPlan(plan);
+		subscription.setPlanPrice(price);
+		subscription.setStatus("ACTIVE");
+		subscription.setBillingInterval("MONTHLY");
+		subscription.setIntervalCount(1);
+		subscription.setBillingAnchorDay(periodStart.atZone(ZoneOffset.UTC).getDayOfMonth());
+		subscription.setStartDate(periodStart);
+		subscription.setCurrentPeriodStart(periodStart);
+		subscription.setCurrentPeriodEnd(periodEnd);
+		subscription.setNextBillingDate(periodEnd);
+		entityManager.persist(subscription);
+		entityManager.flush();
+
+		Invoice initialInvoice = billingService.createInitialInvoice(subscription);
+		assertEquals("OPEN", initialInvoice.getStatus());
+		assertEquals(2500, initialInvoice.getTotalMinor());
+		assertEquals(1, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
+				subscription.getId()).size());
+		assertEquals(initialInvoice.getId(), billingService.createInitialInvoice(subscription).getId());
+
+		billingService.processHourlyBilling(now);
+		assertEquals(2, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
+				subscription.getId()).size());
+		billingService.processHourlyBilling(now);
+		assertEquals(2, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
+				subscription.getId()).size());
+
+		authenticateTenant(tenant.getId(), UUID.randomUUID());
+		try {
+			assertEquals("VOID", billingService.voidInvoice(initialInvoice.getId()).getStatus());
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+
+		Invoice renewalInvoice = invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
+				subscription.getId()).get(1);
+		renewalInvoice.setDueDate(now.minus(1, ChronoUnit.SECONDS));
+		entityManager.flush();
+		billingService.processHourlyBilling(now);
+		assertEquals("OVERDUE", renewalInvoice.getStatus());
+		assertEquals("PAST_DUE", subscription.getStatus());
 	}
 
 }

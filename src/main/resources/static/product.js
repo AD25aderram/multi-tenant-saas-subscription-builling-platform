@@ -30,11 +30,7 @@ const pageDetails = {
     },
     invoices: {
         title: "Invoices",
-        description: "Review invoice status, due dates, and payment history.",
-        action: "Create invoice",
-        columns: ["Invoice", "Customer", "Issued", "Due date", "Amount", "Status"],
-        emptyTitle: "No invoices to show",
-        emptyDescription: "Invoices will appear here when billing and invoice services are available."
+        description: "Review subscription invoices, due dates, and payment status."
     },
     payments: {
         title: "Payments",
@@ -82,6 +78,7 @@ let currentSessionUser = null;
 let customerRecords = [];
 let editingCustomerId = null;
 let subscriptionRecords = [];
+let invoiceRecords = [];
 let selectedSubscriptionId = null;
 let planRecords = [];
 let editingPlanId = null;
@@ -308,6 +305,81 @@ function renderSubscriptionPage() {
             </div>
         </section>`;
     void loadSubscriptions();
+}
+
+function renderInvoicePage() {
+    content.innerHTML = `<div class="page-heading">
+            <div><h1>Invoices</h1><p>Review subscription invoices, due dates, and payment status.</p></div>
+        </div>
+        <section class="panel page-panel">
+            <div class="page-toolbar">
+                <span class="page-status" id="invoicesStatus" role="status">Loading invoices…</span>
+                <button class="button button-quiet button-small" type="button" data-refresh-invoices>Refresh</button>
+            </div>
+            <div class="table-wrap">
+                <table class="subscriptions-table">
+                    <thead><tr>
+                        <th>Invoice</th><th>Customer</th><th>Issued</th>
+                        <th>Due date</th><th>Amount</th><th>Status</th>
+                    </tr></thead>
+                    <tbody id="invoiceRows"><tr><td colspan="6">Loading invoices…</td></tr></tbody>
+                </table>
+            </div>
+        </section>`;
+    void loadInvoices();
+}
+
+async function loadInvoices() {
+    try {
+        const response = await fetch("/api/invoices");
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not load invoices."));
+        }
+        const invoices = await response.json();
+        if (activePage !== "invoices") return;
+        invoiceRecords = invoices;
+        renderInvoiceRows();
+        const status = document.getElementById("invoicesStatus");
+        status.classList.remove("plan-error");
+        status.textContent = `${invoices.length} ${invoices.length === 1 ? "invoice" : "invoices"}`;
+    } catch (error) {
+        if (activePage !== "invoices") return;
+        document.getElementById("invoicesStatus").textContent = error.message;
+        document.getElementById("invoicesStatus").classList.add("plan-error");
+        document.getElementById("invoiceRows").innerHTML =
+            `<tr><td colspan="6" class="plan-empty">Sign in to load invoices in this workspace.</td></tr>`;
+    }
+}
+
+function renderInvoiceRows() {
+    const rows = document.getElementById("invoiceRows");
+    if (!rows) return;
+    if (invoiceRecords.length === 0) {
+        rows.innerHTML = `<tr><td colspan="6" class="plan-empty">
+            No invoices yet. Creating a subscription creates its first invoice.</td></tr>`;
+        return;
+    }
+
+    rows.innerHTML = invoiceRecords.map(invoice => {
+        const statusClass = {
+            OPEN: "pending",
+            DRAFT: "pending",
+            PAID: "paid",
+            OVERDUE: "overdue",
+            VOID: "neutral"
+        }[invoice.status] || "neutral";
+        return `<tr>
+            <td><strong>${escapeHtml(invoice.invoiceNumber)}</strong></td>
+            <td>${escapeHtml(invoice.customerName)}</td>
+            <td>${escapeHtml(formatPlanDate(invoice.issuedAt))}</td>
+            <td>${escapeHtml(formatPlanDate(invoice.dueDate))}</td>
+            <td>${escapeHtml(formatPlanPrice({
+                amountMinor: invoice.totalMinor,
+                currency: invoice.currency
+            }))}</td>
+            <td><span class="status-chip ${statusClass}">${escapeHtml(invoice.status)}</span></td>
+        </tr>`;
+    }).join("");
 }
 
 async function loadSubscriptions() {
@@ -561,6 +633,7 @@ function renderPage(pageId) {
     else if (activePage === "customers") renderCustomerPage();
     else if (activePage === "plans") renderPlanPage();
     else if (activePage === "subscriptions") renderSubscriptionPage();
+    else if (activePage === "invoices") renderInvoicePage();
     else content.innerHTML = renderTablePage(activePage);
 }
 
@@ -1008,6 +1081,10 @@ content.addEventListener("click", event => {
     }
     if (event.target.closest("[data-refresh-plans]")) {
         void loadPlans();
+        return;
+    }
+    if (event.target.closest("[data-refresh-invoices]")) {
+        void loadInvoices();
         return;
     }
     const pageButton = event.target.closest("[data-page]");
