@@ -2,11 +2,14 @@ package com.example.JEE.services;
 
 import com.example.JEE.dao.PaymentDao;
 import com.example.JEE.dao.ProcessedWebhookEventDao;
+import com.example.JEE.dao.CustomerSubscriptionDao;
 import com.example.JEE.entity.Invoice;
 import com.example.JEE.entity.Payment;
 import com.example.JEE.entity.ProcessedWebhookEvent;
+import com.example.JEE.entity.CustomerSubscription;
 import com.example.JEE.integration.stripe.StripeWebhookPayloadException;
 import com.example.JEE.integration.stripe.StripeWebhookSignatureVerifier;
+import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import java.time.Instant;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -29,6 +32,8 @@ public class StripeWebhookService {
     private final PaymentDao paymentDao;
     private final ProcessedWebhookEventDao processedWebhookEventDao;
     private final StripeAccountStore stripeAccountStore;
+    private final CustomerSubscriptionDao customerSubscriptionDao;
+    private final AuditService auditService;
     private final StripeWebhookSignatureVerifier signatureVerifier;
     private final ObjectMapper objectMapper;
 
@@ -36,11 +41,15 @@ public class StripeWebhookService {
             PaymentDao paymentDao,
             ProcessedWebhookEventDao processedWebhookEventDao,
             StripeAccountStore stripeAccountStore,
+            CustomerSubscriptionDao customerSubscriptionDao,
+            AuditService auditService,
             StripeWebhookSignatureVerifier signatureVerifier,
             ObjectMapper objectMapper) {
         this.paymentDao = paymentDao;
         this.processedWebhookEventDao = processedWebhookEventDao;
         this.stripeAccountStore = stripeAccountStore;
+        this.customerSubscriptionDao = customerSubscriptionDao;
+        this.auditService = auditService;
         this.signatureVerifier = signatureVerifier;
         this.objectMapper = objectMapper;
     }
@@ -121,18 +130,41 @@ public class StripeWebhookService {
         Invoice invoice = payment.getInvoice();
         invoice.setStatus("PAID");
         invoice.setPaidAt(paidAt);
+        auditService.recordSystemAction(
+                payment.getTenant().getId(), "PAYMENT_SUCCEEDED", "Payment", payment.getId());
+        auditService.recordSystemAction(
+                payment.getTenant().getId(), "INVOICE_PAID", "Invoice", invoice.getId());
+
+        CustomerSubscription subscription = customerSubscriptionDao
+                .findByTenantIdAndSubscriptionIdForUpdate(
+                        payment.getTenant().getId(), invoice.getSubscription().getId())
+                .orElseThrow(() -> new BusinessResourceNotFoundException(
+                        "Invoice subscription was not found"));
+        if ("PENDING".equals(subscription.getStatus())
+                || "PAST_DUE".equals(subscription.getStatus())) {
+            subscription.setStatus("ACTIVE");
+            auditService.recordSystemAction(
+                    payment.getTenant().getId(),
+                    "SUBSCRIPTION_ACTIVATED",
+                    "CustomerSubscription",
+                    subscription.getId());
+        }
     }
 
     private void markFailed(Payment payment) {
         if ("PENDING".equals(payment.getStatus())) {
             payment.setStatus("FAILED");
             payment.setFailureReason("Stripe Checkout payment failed");
+            auditService.recordSystemAction(
+                    payment.getTenant().getId(), "PAYMENT_FAILED", "Payment", payment.getId());
         }
     }
 
     private void markExpired(Payment payment) {
         if ("PENDING".equals(payment.getStatus())) {
             payment.setStatus("EXPIRED");
+            auditService.recordSystemAction(
+                    payment.getTenant().getId(), "PAYMENT_EXPIRED", "Payment", payment.getId());
         }
     }
 

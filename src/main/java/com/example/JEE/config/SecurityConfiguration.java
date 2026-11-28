@@ -66,6 +66,17 @@ public class SecurityConfiguration {
                                 "/api/tenants/register",
                                 "/api/stripe/webhook")
                         .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/audit-logs")
+                        .hasRole("TENANT_MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/auth/me")
+                        .authenticated()
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/auth/password-reset/request",
+                                "/api/auth/password-reset/complete")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/invoices")
+                        .hasAnyRole("TENANT_ADMIN", "TENANT_MANAGER", "TENANT_ACCOUNTANT")
                         .requestMatchers(HttpMethod.POST, "/api/users")
                         .hasRole("TENANT_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/plans", "/api/plans/*/prices")
@@ -92,6 +103,8 @@ public class SecurityConfiguration {
                                 "/api/stripe/connect/onboarding",
                                 "/api/stripe/connect/synchronize")
                         .hasRole("TENANT_ADMIN")
+                        .requestMatchers("/api/**")
+                        .hasAnyRole("TENANT_ADMIN", "TENANT_MANAGER")
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
@@ -109,6 +122,8 @@ public class SecurityConfiguration {
                     || path.equals("/api/auth/refresh")
                     || path.equals("/api/auth/logout")
                     || path.equals("/api/auth/csrf")
+                    || path.equals("/api/auth/password-reset/request")
+                    || path.equals("/api/auth/password-reset/complete")
                     || path.equals("/api/tenants/register")) {
                 return null;
             }

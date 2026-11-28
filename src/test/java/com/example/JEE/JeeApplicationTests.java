@@ -20,6 +20,7 @@ import com.example.JEE.dto.TenantSignUpRequest;
 import com.example.JEE.dto.TenantSignUpResult;
 import com.example.JEE.dto.UserSignInRequest;
 import com.example.JEE.dto.CreateSubscriptionRequest;
+import com.example.JEE.dto.PlanRequest;
 import com.example.JEE.dto.SubscriptionResponse;
 import com.example.JEE.dao.RefreshTokenDao;
 import com.example.JEE.entity.RefreshToken;
@@ -29,13 +30,17 @@ import com.example.JEE.services.AuthenticatedSession;
 import com.example.JEE.services.JwtTokenService;
 import com.example.JEE.services.SubscriptionService;
 import com.example.JEE.services.BillingService;
+import com.example.JEE.services.PlanService;
 import com.example.JEE.services.PaymentAttemptStore;
+import com.example.JEE.services.EmailSender;
 import com.example.JEE.services.exception.InvalidCredentialsException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import jakarta.persistence.EntityManager;
+import java.net.URI;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -50,6 +55,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
@@ -82,6 +88,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import org.mockito.ArgumentCaptor;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -127,6 +138,9 @@ class JeeApplicationTests {
 	private SubscriptionService subscriptionService;
 
 	@Autowired
+	private PlanService planService;
+
+	@Autowired
 	private BillingService billingService;
 
 	@Autowired
@@ -137,6 +151,9 @@ class JeeApplicationTests {
 
 	@Autowired
 	private PaymentAttemptStore paymentAttemptStore;
+
+	@MockitoBean
+	private EmailSender emailSender;
 
 	private static String generateJwtSecret() {
 		byte[] secret = new byte[32];
@@ -153,6 +170,34 @@ class JeeApplicationTests {
 		JwtAuthenticationToken authentication = new JwtAuthenticationToken(
 				jwt, List.of(new SimpleGrantedAuthority("ROLE_TENANT_MANAGER")));
 		SecurityContextHolder.getContext().setAuthentication(authentication);
+	}
+
+	private AuthenticatedSession createTenantManagerSession(
+			UUID tenantId, String tenantSlug, String managerEmail) {
+		Tenant tenant = entityManager.find(Tenant.class, tenantId);
+		Role managerRole = entityManager.createQuery(
+						"select role from Role role where role.name = :name",
+						Role.class)
+				.setParameter("name", "TENANT_MANAGER")
+				.getSingleResult();
+		AppUser manager = new AppUser();
+		manager.setTenant(tenant);
+		manager.setEmail(managerEmail);
+		manager.setPasswordHash(passwordEncoder.encode("secure-manager-password"));
+		entityManager.persist(manager);
+		entityManager.flush();
+
+		UserRole assignment = new UserRole();
+		assignment.setId(new UserRoleId());
+		assignment.getId().setUserId(manager.getId());
+		assignment.getId().setRoleId(managerRole.getId());
+		assignment.setUser(manager);
+		assignment.setRole(managerRole);
+		entityManager.persist(assignment);
+		entityManager.flush();
+
+		return userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, managerEmail, "secure-manager-password"));
 	}
 
 	@Test
@@ -384,7 +429,7 @@ class JeeApplicationTests {
 				.map(AuditLog::getAction)
 				.toList();
 		assertTrue(actions.contains("USER_SIGNED_IN"));
-		assertTrue(actions.contains("REFRESH_TOKEN_ROTATED"));
+		assertFalse(actions.contains("REFRESH_TOKEN_ROTATED"));
 		assertTrue(actions.contains("REFRESH_TOKEN_REJECTED"));
 		assertTrue(actions.contains("USER_LOGGED_OUT"));
 	}
@@ -573,6 +618,17 @@ class JeeApplicationTests {
 				.andExpect(jsonPath("$.email").value(memberEmail))
 				.andExpect(jsonPath("$.role").value("TENANT_MANAGER"));
 
+		String accountantEmail = "accountant-" + suffix + "@example.com";
+		mockMvc.perform(post("/api/users")
+						.cookie(adminAccessCookie, csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"accountant-password","role":"TENANT_ACCOUNTANT"}
+								""".formatted(accountantEmail)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.role").value("TENANT_ACCOUNTANT"));
+
 		mockMvc.perform(post("/api/users")
 						.cookie(adminAccessCookie, csrfCookie)
 						.header("X-XSRF-TOKEN", csrfToken)
@@ -591,6 +647,30 @@ class JeeApplicationTests {
 		Cookie memberAccessCookie = memberLogin.getResponse().getCookie("access_token");
 		assertNotNull(memberAccessCookie);
 
+		var accountantLogin = mockMvc.perform(post("/api/auth/sign-in")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"%s","email":"%s","password":"accountant-password"}
+								""".formatted(tenantSlug, accountantEmail)))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie accountantAccessCookie = accountantLogin.getResponse()
+				.getCookie("access_token");
+		assertNotNull(accountantAccessCookie);
+		mockMvc.perform(get("/api/auth/me").cookie(accountantAccessCookie))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.user_role").value("TENANT_ACCOUNTANT"));
+		mockMvc.perform(get("/api/invoices").cookie(accountantAccessCookie))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/customers").cookie(accountantAccessCookie))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/plans").cookie(accountantAccessCookie))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/subscriptions").cookie(accountantAccessCookie))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/audit-logs").cookie(accountantAccessCookie))
+				.andExpect(status().isForbidden());
+
 		mockMvc.perform(post("/api/users")
 						.cookie(memberAccessCookie, csrfCookie)
 						.header("X-XSRF-TOKEN", csrfToken)
@@ -608,6 +688,179 @@ class JeeApplicationTests {
 								{"email":"third-%s@example.com","password":"member-password","role":"TENANT_ACCOUNTANT"}
 								""".formatted(suffix)))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	void passwordResetEmailsSingleUseTokenAndChangesPassword() throws Exception {
+		String suffix = UUID.randomUUID().toString();
+		String tenantSlug = "password-reset-" + suffix;
+		String email = "reset-" + suffix + "@example.com";
+		TenantSignUpResult registration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Password Reset Tenant",
+						tenantSlug,
+						"business-" + suffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						email,
+						"old-secure-password"));
+		userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, email, "old-secure-password"));
+		assertEquals(1, refreshTokenDao.findAllByUser_IdAndRevokedAtIsNullAndExpiresAtAfter(
+				registration.adminUserId(), Instant.now()).size());
+
+		var csrfResponse = mockMvc.perform(get("/api/auth/csrf"))
+				.andExpect(status().isOk())
+				.andReturn();
+		Cookie csrfCookie = csrfResponse.getResponse().getCookie("XSRF-TOKEN");
+		assertNotNull(csrfCookie);
+		String csrfToken = JsonPath.read(
+				csrfResponse.getResponse().getContentAsString(), "$.token");
+
+		mockMvc.perform(post("/api/auth/password-reset/request")
+						.cookie(csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"tenantSlug":"unknown-%s","email":"unknown@example.com"}
+								""".formatted(suffix)))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.message").value(
+						"If the workspace and email match an account, reset instructions will be sent."));
+		verifyNoInteractions(emailSender);
+
+		mockMvc.perform(post("/api/auth/password-reset/request")
+						.cookie(csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+						{"tenantSlug":"%s","email":"%s"}
+						""".formatted(tenantSlug, email)))
+				.andExpect(status().isAccepted());
+
+		mockMvc.perform(post("/api/auth/password-reset/request")
+								.cookie(csrfCookie)
+								.header("X-XSRF-TOKEN", csrfToken)
+								.contentType(MediaType.APPLICATION_JSON)
+								.content("""
+										{"tenantSlug":"%s","email":"%s"}
+										""".formatted(tenantSlug, email)))
+				.andExpect(status().isAccepted());
+
+		ArgumentCaptor<String> resetUrlCaptor = ArgumentCaptor.forClass(String.class);
+		verify(emailSender, times(1)).sendPasswordReset(
+				eq(email), resetUrlCaptor.capture(), eq(Duration.ofMinutes(30)));
+		String fragment = URI.create(resetUrlCaptor.getValue()).getRawFragment();
+		assertNotNull(fragment);
+		assertTrue(fragment.startsWith("password-reset?token="));
+		String resetToken = fragment.substring("password-reset?token=".length());
+
+		mockMvc.perform(post("/api/auth/password-reset/complete")
+						.cookie(csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"token":"%s","newPassword":"new-secure-password"}
+								""".formatted(resetToken)))
+				.andExpect(status().isNoContent());
+		assertTrue(refreshTokenDao.findAllByUser_IdAndRevokedAtIsNullAndExpiresAtAfter(
+				registration.adminUserId(), Instant.now()).isEmpty());
+		assertThrows(
+				InvalidCredentialsException.class,
+				() -> userSingInService.signIn(
+						new UserSignInRequest(tenantSlug, email, "old-secure-password")));
+		assertNotNull(userSingInService.signIn(
+				new UserSignInRequest(tenantSlug, email, "new-secure-password")));
+
+		mockMvc.perform(post("/api/auth/password-reset/complete")
+						.cookie(csrfCookie)
+						.header("X-XSRF-TOKEN", csrfToken)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"token":"%s","newPassword":"another-secure-password"}
+								""".formatted(resetToken)))
+				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	@Transactional
+	void auditLogEndpointIsManagerOnlyAndTenantScoped() throws Exception {
+		String firstSuffix = UUID.randomUUID().toString();
+		String firstSlug = "audit-first-" + firstSuffix;
+		String firstAdminEmail = "audit-admin-" + firstSuffix + "@example.com";
+		TenantSignUpResult firstTenant = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"First Audit Tenant",
+						firstSlug,
+						"first-audit-" + firstSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						firstAdminEmail,
+						"secure-test-password"));
+		AuthenticatedSession firstManager = createTenantManagerSession(
+				firstTenant.tenantId(),
+				firstSlug,
+				"first-manager-" + firstSuffix + "@example.com");
+		AuthenticatedSession firstAdmin = userSingInService.signIn(
+				new UserSignInRequest(firstSlug, firstAdminEmail, "secure-test-password"));
+		AuditLog historicalRefreshLog = new AuditLog();
+		historicalRefreshLog.setTenant(entityManager.getReference(Tenant.class, firstTenant.tenantId()));
+		historicalRefreshLog.setUser(entityManager.getReference(
+				AppUser.class, firstManager.user().user_id()));
+		historicalRefreshLog.setAction("REFRESH_TOKEN_ROTATED");
+		historicalRefreshLog.setEntityType("AppUser");
+		historicalRefreshLog.setEntityId(firstManager.user().user_id());
+		auditLogDao.saveAndFlush(historicalRefreshLog);
+
+		var firstPage = mockMvc.perform(get("/api/audit-logs")
+						.param("page", "0")
+						.param("size", "1")
+						.cookie(new Cookie("access_token", firstManager.accessToken())))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.size").value(1))
+				.andExpect(jsonPath("$.totalElements").value(3))
+				.andExpect(jsonPath("$.totalPages").value(3))
+				.andReturn();
+		List<String> firstActions = JsonPath.read(
+				firstPage.getResponse().getContentAsString(), "$.content[*].action");
+		assertEquals(1, firstActions.size());
+
+		mockMvc.perform(get("/api/audit-logs")
+						.cookie(new Cookie("access_token", firstAdmin.accessToken())))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(get("/api/audit-logs").param("size", "101")
+						.cookie(new Cookie("access_token", firstManager.accessToken())))
+				.andExpect(status().isBadRequest());
+
+		String secondSuffix = UUID.randomUUID().toString();
+		String secondSlug = "audit-second-" + secondSuffix;
+		TenantSignUpResult secondTenant = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Second Audit Tenant",
+						secondSlug,
+						"second-audit-" + secondSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						"second-admin-" + secondSuffix + "@example.com",
+						"secure-test-password"));
+		AuthenticatedSession secondManager = createTenantManagerSession(
+				secondTenant.tenantId(),
+				secondSlug,
+				"second-manager-" + secondSuffix + "@example.com");
+
+		var secondPage = mockMvc.perform(get("/api/audit-logs")
+						.cookie(new Cookie("access_token", secondManager.accessToken())))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalElements").value(2))
+				.andReturn();
+		List<String> secondEntityIds = JsonPath.read(
+				secondPage.getResponse().getContentAsString(), "$.content[*].entityId");
+		assertTrue(secondEntityIds.contains(secondTenant.tenantId().toString()));
+		assertFalse(secondEntityIds.contains(firstTenant.tenantId().toString()));
 	}
 
 	@Test
@@ -820,7 +1073,7 @@ class JeeApplicationTests {
 				.andExpect(status().isBadRequest());
 
 		String otherSuffix = UUID.randomUUID().toString();
-		tenantSignUpService.signUp(
+		TenantSignUpResult otherRegistration = tenantSignUpService.signUp(
 				new TenantSignUpRequest(
 						"Other Plan Tenant",
 						"other-plans-" + otherSuffix,
@@ -839,9 +1092,33 @@ class JeeApplicationTests {
 						.cookie(new Cookie("access_token", otherSession.accessToken())))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(0));
+		authenticateTenant(otherRegistration.tenantId(), UUID.randomUUID());
+		try {
+			UUID foreignPlanId = UUID.fromString(planId);
+			UUID foreignPriceId = UUID.fromString(firstPriceId);
+			assertThrows(BusinessResourceNotFoundException.class,
+					() -> planService.updatePlan(
+							foreignPlanId,
+							new PlanRequest("Changed by another tenant", "", "MONTHLY", 1)));
+			assertThrows(BusinessResourceNotFoundException.class,
+					() -> planService.deactivatePlan(foreignPlanId));
+			assertThrows(BusinessResourceNotFoundException.class,
+					() -> planService.validatePrice(
+							foreignPlanId, foreignPriceId, Instant.parse("2035-06-01T00:00:00Z")));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
 
 		assertEquals(registration.tenantId(), entityManager.find(
 				Plan.class, UUID.fromString(planId)).getTenant().getId());
+		assertEquals("Starter Plus", entityManager.find(
+				Plan.class, UUID.fromString(planId)).getName());
+		List<AuditLog> planAuditLogs = auditLogDao
+				.findAllByTenant_IdOrderByCreatedAtDesc(registration.tenantId());
+		assertTrue(planAuditLogs.stream().anyMatch(log -> "PLAN_CREATED".equals(log.getAction())));
+		assertTrue(planAuditLogs.stream().anyMatch(log -> "PLAN_PRICE_ADDED".equals(log.getAction())));
+		assertTrue(planAuditLogs.stream().anyMatch(log -> "PLAN_UPDATED".equals(log.getAction())));
+		assertTrue(planAuditLogs.stream().anyMatch(log -> "PLAN_DEACTIVATED".equals(log.getAction())));
 	}
 
 	@Test
@@ -1035,6 +1312,14 @@ class JeeApplicationTests {
 								"""))
 				.andExpect(status().isNotFound());
 
+		List<AuditLog> customerAuditLogs = auditLogDao
+				.findAllByTenant_IdOrderByCreatedAtDesc(registration.tenantId());
+		assertTrue(customerAuditLogs.stream()
+				.anyMatch(log -> "CUSTOMER_CREATED".equals(log.getAction())));
+		assertTrue(customerAuditLogs.stream()
+				.anyMatch(log -> "CUSTOMER_UPDATED".equals(log.getAction())));
+		assertTrue(customerAuditLogs.stream()
+				.anyMatch(log -> "CUSTOMER_ARCHIVED".equals(log.getAction())));
 		assertEquals(registration.tenantId(), entityManager.find(
 				Customer.class, UUID.fromString(customerId)).getTenant().getId());
 	}
@@ -1318,6 +1603,14 @@ class JeeApplicationTests {
 				CustomerSubscription.class, UUID.fromString(subscriptionId));
 		assertEquals(registration.tenantId(), savedSubscription.getTenant().getId());
 		assertEquals("CANCELED", savedSubscription.getStatus());
+		List<AuditLog> subscriptionAuditLogs = auditLogDao
+				.findAllByTenant_IdOrderByCreatedAtDesc(registration.tenantId());
+		assertTrue(subscriptionAuditLogs.stream()
+				.anyMatch(log -> "SUBSCRIPTION_CREATED".equals(log.getAction())));
+		assertTrue(subscriptionAuditLogs.stream()
+				.anyMatch(log -> "SUBSCRIPTION_PRICE_CHANGE_SCHEDULED".equals(log.getAction())));
+		assertTrue(subscriptionAuditLogs.stream()
+				.anyMatch(log -> "SUBSCRIPTION_CANCELED".equals(log.getAction())));
 	}
 
 	@Test
@@ -1397,7 +1690,13 @@ class JeeApplicationTests {
 		assertEquals(2, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
 				subscription.getId()).size());
 
-		authenticateTenant(tenant.getId(), UUID.randomUUID());
+		AppUser billingActor = new AppUser();
+		billingActor.setTenant(tenant);
+		billingActor.setEmail("billing-actor-" + UUID.randomUUID() + "@example.com");
+		billingActor.setPasswordHash(passwordEncoder.encode("secure-test-password"));
+		entityManager.persist(billingActor);
+		entityManager.flush();
+		authenticateTenant(tenant.getId(), billingActor.getId());
 		try {
 			assertEquals("VOID", billingService.voidInvoice(initialInvoice.getId()).getStatus());
 		} finally {
@@ -1456,7 +1755,47 @@ class JeeApplicationTests {
 				tenant.getId(), renewalPaymentAttempt.paymentId()).orElseThrow();
 		assertEquals("SUCCEEDED", completedPayment.getStatus());
 		assertEquals("PAID", renewalInvoice.getStatus());
+		assertEquals("ACTIVE", subscription.getStatus());
 		assertNotNull(renewalInvoice.getPaidAt());
+		List<AuditLog> billingAuditLogs = auditLogDao
+				.findAllByTenant_IdOrderByCreatedAtDesc(tenant.getId());
+		assertTrue(billingAuditLogs.stream()
+				.anyMatch(log -> "INVOICE_VOIDED".equals(log.getAction())));
+		assertTrue(billingAuditLogs.stream()
+				.anyMatch(log -> "PAYMENT_SUCCEEDED".equals(log.getAction())));
+		assertTrue(billingAuditLogs.stream()
+				.anyMatch(log -> "INVOICE_PAID".equals(log.getAction())));
+		assertTrue(billingAuditLogs.stream()
+				.anyMatch(log -> "SUBSCRIPTION_ACTIVATED".equals(log.getAction())));
+
+		String otherSuffix = UUID.randomUUID().toString();
+		TenantSignUpResult otherRegistration = tenantSignUpService.signUp(
+				new TenantSignUpRequest(
+						"Other Invoice Tenant",
+						"other-invoices-" + otherSuffix,
+						"other-invoice-tenant-" + otherSuffix + "@example.com",
+						"US",
+						"USD",
+						"UTC",
+						"other-invoice-admin-" + otherSuffix + "@example.com",
+						"secure-test-password"));
+		authenticateTenant(otherRegistration.tenantId(), UUID.randomUUID());
+		try {
+			assertThrows(
+					BusinessResourceNotFoundException.class,
+					() -> billingService.voidInvoice(initialInvoice.getId()));
+		} finally {
+			SecurityContextHolder.clearContext();
+		}
+		AuthenticatedSession otherSession = userSingInService.signIn(
+				new UserSignInRequest(
+						"other-invoices-" + otherSuffix,
+						"other-invoice-admin-" + otherSuffix + "@example.com",
+						"secure-test-password"));
+		mockMvc.perform(get("/api/invoices")
+						.cookie(new Cookie("access_token", otherSession.accessToken())))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
 	}
 
 	private static String signedStripeWebhookHeader(String payload) throws Exception {

@@ -182,6 +182,12 @@ td { border-bottom: 1px solid #f0f2f6; color: #59667b; font-size: 10px; padding:
 .subscription-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .subscription-note { color: #929cac; display: block; font-size: 9px; margin-top: 4px; }
 .plans-table td { vertical-align: top; }
+.audit-table { min-width: 900px; }
+.audit-table td { vertical-align: top; }
+.audit-action { color: #3e4c63; font-weight: 650; }
+.audit-details summary { color: var(--blue); cursor: pointer; }
+.audit-details pre { color: #7e899b; font-size: 9px; margin: 6px 0; max-width: 260px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.audit-pagination { border-top: 1px solid var(--line); }
 .plan-description { color: #8a94a5; display: block; margin-top: 4px; max-width: 210px; white-space: normal; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .plan-empty { color: var(--muted); padding: 24px; text-align: center; }

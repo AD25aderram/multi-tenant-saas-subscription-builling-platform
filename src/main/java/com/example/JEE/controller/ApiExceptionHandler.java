@@ -3,6 +3,7 @@ package com.example.JEE.controller;
 import com.example.JEE.services.exception.BusinessConflictException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
+import com.example.JEE.services.exception.EmailDeliveryUnavailableException;
 import com.example.JEE.services.exception.InvalidCredentialsException;
 import com.example.JEE.integration.stripe.StripeIntegrationException;
 import java.util.Map;
@@ -35,6 +36,12 @@ public class ApiExceptionHandler {
     public ResponseEntity<Map<String, String>> handleNotFound(
             BusinessResourceNotFoundException exception) {
         return response(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    @ExceptionHandler(EmailDeliveryUnavailableException.class)
+    public ResponseEntity<Map<String, String>> handleEmailDeliveryUnavailable(
+            EmailDeliveryUnavailableException exception) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
     }
 
     @ExceptionHandler(StripeIntegrationException.class)

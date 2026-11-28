@@ -27,16 +27,19 @@ public class BillingService {
     private final InvoiceDao invoiceDao;
     private final InvoiceLineItemDao invoiceLineItemDao;
     private final CurrentTenantProvider currentTenantProvider;
+    private final AuditService auditService;
 
     public BillingService(
             CustomerSubscriptionDao subscriptionDao,
             InvoiceDao invoiceDao,
             InvoiceLineItemDao invoiceLineItemDao,
-            CurrentTenantProvider currentTenantProvider) {
+            CurrentTenantProvider currentTenantProvider,
+            AuditService auditService) {
         this.subscriptionDao = subscriptionDao;
         this.invoiceDao = invoiceDao;
         this.invoiceLineItemDao = invoiceLineItemDao;
         this.currentTenantProvider = currentTenantProvider;
+        this.auditService = auditService;
     }
 
     @Transactional
@@ -100,7 +103,9 @@ public class BillingService {
                     "Only unpaid invoices can be voided");
         }
         invoice.setStatus("VOID");
-        return invoiceDao.save(invoice);
+        Invoice savedInvoice = invoiceDao.save(invoice);
+        auditService.recordUserAction("INVOICE_VOIDED", "Invoice", savedInvoice.getId());
+        return savedInvoice;
     }
 
     private void processRenewal(CustomerSubscription subscription, Instant now) {

@@ -30,13 +30,13 @@ public class IdentityAuditService {
     }
 
     @Transactional
-    public void refreshTokenRotated(UUID tenantId, UUID userId) {
-        recordUserEvent(tenantId, userId, "REFRESH_TOKEN_ROTATED", "{\"outcome\":\"SUCCESS\"}");
+    public void userLoggedOut(UUID tenantId, UUID userId) {
+        recordUserEvent(tenantId, userId, "USER_LOGGED_OUT", "{\"outcome\":\"SUCCESS\"}");
     }
 
     @Transactional
-    public void userLoggedOut(UUID tenantId, UUID userId) {
-        recordUserEvent(tenantId, userId, "USER_LOGGED_OUT", "{\"outcome\":\"SUCCESS\"}");
+    public void passwordResetCompleted(UUID tenantId, UUID userId) {
+        recordUserEvent(tenantId, userId, "PASSWORD_RESET_COMPLETED", "{\"outcome\":\"SUCCESS\"}");
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

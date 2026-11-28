@@ -164,4 +164,23 @@ a subscription with `cancelAtPeriodEnd` to `CANCELED`. Immediate cancellation
 is also supported for active and past-due subscriptions. Canceled subscriptions
 are terminal. The billing interval is snapshotted when the subscription is
 created so later plan edits do not change its billing cadence.
+
+## Password reset
+
+The sign-in dialog has a **Forgot your password?** flow. It asks for the
+workspace slug and account email, then sends a single-use link when the account
+matches. The request returns the same generic response for unknown accounts.
+Reset tokens are stored as hashes, expire after 30 minutes by default, and
+only one email can be requested per account per minute. Completing a reset
+changes the password, invalidates other reset links, revokes refresh tokens,
+and records an audit event.
+
+Configure `APP_PUBLIC_URL` to the public origin of the deployed app and
+`PASSWORD_RESET_TOKEN_TTL` to override the token lifetime (for example,
+`PT30M`). Email sending requires `EMAIL_ENABLED=true` and the SMTP settings
+documented above. Both reset endpoints are public but require the CSRF token
+from `GET /api/auth/csrf`.
+
+- `POST /api/auth/password-reset/request` with `{"tenantSlug":"workspace","email":"user@example.com"}`
+- `POST /api/auth/password-reset/complete` with `{"token":"...","newPassword":"at-least-8-characters"}`
  

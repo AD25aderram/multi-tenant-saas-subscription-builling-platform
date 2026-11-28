@@ -23,14 +23,17 @@ public class CustomerService {
     private final CustomerDao customerDao;
     private final TenantDao tenantDao;
     private final CurrentTenantProvider currentTenantProvider;
+    private final AuditService auditService;
 
     public CustomerService(
             CustomerDao customerDao,
             TenantDao tenantDao,
-            CurrentTenantProvider currentTenantProvider) {
+            CurrentTenantProvider currentTenantProvider,
+            AuditService auditService) {
         this.customerDao = customerDao;
         this.tenantDao = tenantDao;
         this.currentTenantProvider = currentTenantProvider;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -61,7 +64,9 @@ public class CustomerService {
         Customer customer = new Customer();
         customer.setTenant(tenant);
         applyRequest(customer, request, email);
-        return toResponse(customerDao.save(customer));
+        Customer savedCustomer = customerDao.save(customer);
+        auditService.recordUserAction("CUSTOMER_CREATED", "Customer", savedCustomer.getId());
+        return toResponse(savedCustomer);
     }
 
     @Transactional
@@ -76,7 +81,9 @@ public class CustomerService {
         }
 
         applyRequest(customer, request, email);
-        return toResponse(customerDao.save(customer));
+        Customer savedCustomer = customerDao.save(customer);
+        auditService.recordUserAction("CUSTOMER_UPDATED", "Customer", savedCustomer.getId());
+        return toResponse(savedCustomer);
     }
 
     @Transactional
@@ -84,7 +91,9 @@ public class CustomerService {
         UUID tenantId = currentTenantProvider.requireCurrentTenantId();
         Customer customer = findCustomerForUpdate(tenantId, customerId);
         customer.setStatus("ARCHIVED");
-        return toResponse(customerDao.save(customer));
+        Customer savedCustomer = customerDao.save(customer);
+        auditService.recordUserAction("CUSTOMER_ARCHIVED", "Customer", savedCustomer.getId());
+        return toResponse(savedCustomer);
     }
 
     private Customer findCustomer(UUID tenantId, UUID customerId) {

@@ -33,16 +33,19 @@ public class PlanService {
     private final PlanPriceDao planPriceDao;
     private final TenantDao tenantDao;
     private final CurrentTenantProvider currentTenantProvider;
+    private final AuditService auditService;
 
     public PlanService(
             PlanDao planDao,
             PlanPriceDao planPriceDao,
             TenantDao tenantDao,
-            CurrentTenantProvider currentTenantProvider) {
+            CurrentTenantProvider currentTenantProvider,
+            AuditService auditService) {
         this.planDao = planDao;
         this.planPriceDao = planPriceDao;
         this.tenantDao = tenantDao;
         this.currentTenantProvider = currentTenantProvider;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -64,7 +67,9 @@ public class PlanService {
         Plan plan = new Plan();
         plan.setTenant(tenant);
         applyPlanRequest(plan, request);
-        return toResponse(planDao.save(plan), Instant.now());
+        Plan savedPlan = planDao.save(plan);
+        auditService.recordUserAction("PLAN_CREATED", "Plan", savedPlan.getId());
+        return toResponse(savedPlan, Instant.now());
     }
 
     @Transactional
@@ -73,7 +78,9 @@ public class PlanService {
         UUID tenantId = currentTenantProvider.requireCurrentTenantId();
         Plan plan = findPlanForUpdate(tenantId, planId);
         applyPlanRequest(plan, request);
-        return toResponse(planDao.save(plan), Instant.now());
+        Plan savedPlan = planDao.save(plan);
+        auditService.recordUserAction("PLAN_UPDATED", "Plan", savedPlan.getId());
+        return toResponse(savedPlan, Instant.now());
     }
 
     @Transactional
@@ -81,7 +88,9 @@ public class PlanService {
         UUID tenantId = currentTenantProvider.requireCurrentTenantId();
         Plan plan = findPlanForUpdate(tenantId, planId);
         plan.setActive(false);
-        return toResponse(planDao.save(plan), Instant.now());
+        Plan savedPlan = planDao.save(plan);
+        auditService.recordUserAction("PLAN_DEACTIVATED", "Plan", savedPlan.getId());
+        return toResponse(savedPlan, Instant.now());
     }
 
     @Transactional
@@ -108,7 +117,9 @@ public class PlanService {
         price.setCurrency(validated.currency());
         price.setEffectiveFrom(validated.effectiveFrom());
         price.setEffectiveUntil(validated.effectiveUntil());
-        return toPriceResponse(planPriceDao.save(price));
+        PlanPrice savedPrice = planPriceDao.save(price);
+        auditService.recordUserAction("PLAN_PRICE_ADDED", "PlanPrice", savedPrice.getId());
+        return toPriceResponse(savedPrice);
     }
 
     @Transactional(readOnly = true)

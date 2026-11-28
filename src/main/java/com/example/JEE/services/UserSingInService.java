@@ -109,7 +109,6 @@ public class UserSingInService {
         storedToken.setRevokedAt(now);
         refreshTokenDao.save(storedToken);
         AuthenticatedSession session = createSession(user, user.getTenant());
-        identityAuditService.refreshTokenRotated(user.getTenant().getId(), user.getId());
         return session;
     }
 

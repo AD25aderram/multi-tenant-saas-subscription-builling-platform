@@ -1,6 +1,9 @@
 package com.example.JEE.controller;
 
+import com.example.JEE.dto.PasswordResetCompletionRequest;
+import com.example.JEE.dto.PasswordResetRequest;
 import com.example.JEE.services.AuthenticatedSession;
+import com.example.JEE.services.PasswordResetService;
 import com.example.JEE.dto.UserSignInRequest;
 import com.example.JEE.dto.UserSignInResponse;
 import com.example.JEE.services.UserSingInService;
@@ -30,18 +33,39 @@ public class AuthController {
     private static final String REFRESH_COOKIE_PATH = "/api/auth";
 
     private final UserSingInService userSignInService;
+    private final PasswordResetService passwordResetService;
     private final boolean secureCookies;
 
     public AuthController(
             UserSingInService userSignInService,
+            PasswordResetService passwordResetService,
             @Value("${app.auth.cookies.secure:true}") boolean secureCookies) {
         this.userSignInService = userSignInService;
+        this.passwordResetService = passwordResetService;
         this.secureCookies = secureCookies;
     }
 
     @PostMapping("/sign-in")
     public ResponseEntity<UserSignInResponse> signIn(@RequestBody UserSignInRequest request) {
         return sessionResponse(userSignInService.signIn(request));
+    }
+
+    @PostMapping("/password-reset/request")
+    public ResponseEntity<Map<String, String>> requestPasswordReset(
+            @RequestBody PasswordResetRequest request) {
+        passwordResetService.requestPasswordReset(request);
+        return ResponseEntity.accepted()
+                .cacheControl(CacheControl.noStore())
+                .body(Map.of(
+                        "message",
+                        "If the workspace and email match an account, reset instructions will be sent."));
+    }
+
+    @PostMapping("/password-reset/complete")
+    public ResponseEntity<Void> completePasswordReset(
+            @RequestBody PasswordResetCompletionRequest request) {
+        passwordResetService.completePasswordReset(request);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping("/refresh")

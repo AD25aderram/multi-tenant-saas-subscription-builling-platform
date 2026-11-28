@@ -6,6 +6,7 @@ const pages = [
     { id: "invoices", label: "Invoices", group: "Billing", icon: "▤" },
     { id: "payments", label: "Payments", group: "Billing", icon: "$" },
     { id: "integrations", label: "Integrations", group: "Workspace", icon: "↗" },
+    { id: "audit-logs", label: "Audit logs", group: "Workspace", icon: "◷", role: "TENANT_MANAGER" },
     { id: "settings", label: "Settings", group: "Workspace", icon: "⚙" }
 ];
 
@@ -54,6 +55,10 @@ const sidebar = document.getElementById("sidebar");
 const signInDialog = document.getElementById("signInDialog");
 const signInForm = document.getElementById("signInForm");
 const signInMessage = document.getElementById("signInMessage");
+const passwordResetRequestDialog = document.getElementById("passwordResetRequestDialog");
+const passwordResetRequestForm = document.getElementById("passwordResetRequestForm");
+const passwordResetDialog = document.getElementById("passwordResetDialog");
+const passwordResetForm = document.getElementById("passwordResetForm");
 const signUpDialog = document.getElementById("signUpDialog");
 const signUpForm = document.getElementById("signUpForm");
 const signUpMessage = document.getElementById("signUpMessage");
@@ -82,6 +87,9 @@ let selectedSubscriptionId = null;
 let planRecords = [];
 let editingPlanId = null;
 let selectedPlanId = null;
+let auditLogPage = 0;
+let passwordResetToken = null;
+const auditLogPageSize = 50;
 
 function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({
@@ -94,15 +102,23 @@ function escapeHtml(value) {
 }
 
 function renderNavigation() {
-    const groups = [...new Set(pages.map(page => page.group))];
+    const availablePages = pages.filter(canAccessPage);
+    const groups = [...new Set(availablePages.map(page => page.group))];
     nav.innerHTML = groups.map(group => `<div class="nav-group">
         <div class="nav-group-label">${escapeHtml(group)}</div>
-        ${pages.filter(page => page.group === group).map(page => `
+        ${availablePages.filter(page => page.group === group).map(page => `
             <button class="nav-link${page.id === activePage ? " active" : ""}" type="button"
                 data-page="${page.id}" ${page.id === activePage ? 'aria-current="page"' : ""}>
                 <span class="nav-icon" aria-hidden="true">${page.icon}</span><span>${escapeHtml(page.label)}</span>
             </button>`).join("")}
     </div>`).join("");
+}
+
+function canAccessPage(page) {
+    if (currentSessionUser?.user_role === "TENANT_ACCOUNTANT") {
+        return page.id === "invoices";
+    }
+    return !page.role || currentSessionUser?.user_role === page.role;
 }
 
 function heading(title, description, actionLabel = "") {
@@ -612,19 +628,28 @@ function renderSettings() {
         ["Business profile", "Workspace name, billing address, country, currency, and timezone.", "Edit profile", "▧"],
         ["Team & access", "Invite team members and manage workspace roles.", "Manage team", "♙"],
         ["Notifications", "Choose which billing updates are sent to customers.", "Notification settings", "♧"],
-        ["Audit activity", "Review sensitive changes and account activity.", "View activity", "◷"]
     ];
+    if (currentSessionUser?.user_role === "TENANT_MANAGER") {
+        cards.push(["Audit activity", "Review sensitive changes and account activity.", "View activity", "◷"]);
+    }
     return `${heading("Settings", "Manage your workspace preferences and account access.")}
         <div class="settings-grid">${cards.map(([title, description, action, icon]) => `<article class="panel settings-card">
             <span class="settings-icon">${icon}</span><h2>${title}</h2><p>${description}</p>
             <button class="button button-quiet" type="button" ${title === "Team & access"
                 ? 'data-open-team-dialog'
+                : title === "Audit activity"
+                    ? 'data-open-audit-logs'
                 : "data-not-implemented"}>${action}</button>
         </article>`).join("")}</div>`;
 }
 
 function renderPage(pageId) {
-    activePage = pages.some(page => page.id === pageId) ? pageId : "overview";
+    const requestedPage = pages.find(page => page.id === pageId);
+    activePage = requestedPage && canAccessPage(requestedPage)
+        ? pageId
+        : currentSessionUser?.user_role === "TENANT_ACCOUNTANT"
+            ? "invoices"
+            : "overview";
     const page = pages.find(item => item.id === activePage);
     sectionLabel.textContent = page.label;
     renderNavigation();
@@ -638,7 +663,111 @@ function renderPage(pageId) {
     else if (activePage === "plans") renderPlanPage();
     else if (activePage === "subscriptions") renderSubscriptionPage();
     else if (activePage === "invoices") renderInvoicePage();
+    else if (activePage === "audit-logs") renderAuditLogPage();
     else content.innerHTML = renderTablePage(activePage);
+}
+
+function renderAuditLogPage() {
+    content.innerHTML = `${heading(
+        "Audit logs",
+        "Review actions recorded for this tenant workspace."
+    )}
+        <section class="panel page-panel">
+            <div class="page-toolbar">
+                <span class="page-status" id="auditLogsStatus" role="status">Loading audit logs…</span>
+                <button class="button button-quiet button-small" type="button" data-refresh-audit-logs>
+                    Refresh
+                </button>
+            </div>
+            <div class="table-wrap">
+                <table class="audit-table">
+                    <thead><tr>
+                        <th>Date</th><th>Actor</th><th>Action</th>
+                        <th>Entity</th><th>Entity ID</th><th>Details</th>
+                    </tr></thead>
+                    <tbody id="auditLogRows">
+                        <tr><td colspan="6">Loading audit logs…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="page-toolbar audit-pagination">
+                <span id="auditLogsPageStatus" aria-live="polite"></span>
+                <div class="toolbar-right">
+                    <button class="button button-quiet button-small" type="button"
+                        data-audit-previous disabled>Previous</button>
+                    <button class="button button-quiet button-small" type="button"
+                        data-audit-next disabled>Next</button>
+                </div>
+            </div>
+        </section>`;
+    void loadAuditLogs();
+}
+
+async function loadAuditLogs() {
+    const rows = document.getElementById("auditLogRows");
+    const status = document.getElementById("auditLogsStatus");
+    if (!rows || !status) return;
+
+    try {
+        const response = await fetch(
+            `/api/audit-logs?page=${auditLogPage}&size=${auditLogPageSize}`);
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not load audit logs."));
+        }
+        const result = await response.json();
+        if (activePage !== "audit-logs") return;
+
+        const logs = Array.isArray(result.content) ? result.content : [];
+        status.classList.remove("plan-error");
+        status.textContent = `${result.totalElements} ${
+            result.totalElements === 1 ? "event" : "events"
+        }`;
+        rows.innerHTML = logs.length === 0
+            ? `<tr><td colspan="6" class="plan-empty">No audit activity has been recorded yet.</td></tr>`
+            : logs.map(renderAuditLogRow).join("");
+
+        const pageStatus = document.getElementById("auditLogsPageStatus");
+        const previousButton = content.querySelector("[data-audit-previous]");
+        const nextButton = content.querySelector("[data-audit-next]");
+        const totalPages = Number(result.totalPages) || 0;
+        pageStatus.textContent = totalPages === 0
+            ? "Page 0 of 0"
+            : `Page ${result.page + 1} of ${totalPages}`;
+        previousButton.disabled = result.page <= 0;
+        nextButton.disabled = result.page + 1 >= totalPages;
+    } catch (error) {
+        if (activePage !== "audit-logs") return;
+        status.textContent = "Could not load audit logs.";
+        status.classList.add("plan-error");
+        rows.innerHTML = `<tr><td colspan="6" class="plan-empty">${escapeHtml(error.message)}</td></tr>`;
+        document.getElementById("auditLogsPageStatus").textContent = "";
+    }
+}
+
+function renderAuditLogRow(log) {
+    const timestamp = new Date(log.createdAt);
+    const displayTime = Number.isNaN(timestamp.getTime())
+        ? "—"
+        : timestamp.toLocaleString();
+    const entityId = log.entityId || "—";
+    const shortEntityId = entityId.length > 12
+        ? `${entityId.slice(0, 8)}…`
+        : entityId;
+    const states = [
+        log.beforeState ? `<div><strong>Before</strong><pre>${escapeHtml(log.beforeState)}</pre></div>` : "",
+        log.afterState ? `<div><strong>After</strong><pre>${escapeHtml(log.afterState)}</pre></div>` : ""
+    ].filter(Boolean).join("");
+
+    return `<tr>
+        <td>${escapeHtml(displayTime)}</td>
+        <td>${escapeHtml(log.actorEmail || "System")}</td>
+        <td><span class="audit-action">${escapeHtml(log.action)}</span></td>
+        <td>${escapeHtml(log.entityType)}</td>
+        <td title="${escapeHtml(entityId)}"><code>${escapeHtml(shortEntityId)}</code></td>
+        <td>${states
+            ? `<details class="audit-details"><summary>View</summary>${states}</details>`
+            : "—"}</td>
+    </tr>`;
 }
 
 function openSignIn() {
@@ -851,6 +980,20 @@ function updateSessionUI(user) {
         userButton.textContent = "↗";
         userButton.setAttribute("aria-label", "Sign in");
         topButton.textContent = "Sign in";
+    }
+    renderNavigation();
+    if (user?.user_role === "TENANT_ACCOUNTANT") {
+        renderPage("invoices");
+    } else if (!user && activePage === "invoices") {
+        invoiceRecords = [];
+        renderPage("overview");
+    }
+    if (activePage === "audit-logs") {
+        if (user?.user_role !== "TENANT_MANAGER") {
+            renderPage("overview");
+        } else {
+            void loadAuditLogs();
+        }
     }
     if (activePage === "customers") void loadCustomers();
     if (activePage === "plans") void loadPlans();
@@ -1117,6 +1260,31 @@ document.getElementById("menuToggle").addEventListener("click", event => {
 });
 
 content.addEventListener("click", event => {
+    if (event.target.closest("[data-open-audit-logs]")) {
+        if (currentSessionUser?.user_role !== "TENANT_MANAGER") {
+            window.alert("Only tenant managers can view audit logs.");
+            return;
+        }
+        auditLogPage = 0;
+        renderPage("audit-logs");
+        return;
+    }
+    if (event.target.closest("[data-refresh-audit-logs]")) {
+        void loadAuditLogs();
+        return;
+    }
+    if (event.target.closest("[data-audit-previous]")) {
+        if (auditLogPage > 0) {
+            auditLogPage -= 1;
+            void loadAuditLogs();
+        }
+        return;
+    }
+    if (event.target.closest("[data-audit-next]")) {
+        auditLogPage += 1;
+        void loadAuditLogs();
+        return;
+    }
     const connectStripeButton = event.target.closest("[data-connect-stripe]");
     if (connectStripeButton) {
         void connectStripe(connectStripeButton);
@@ -1329,6 +1497,118 @@ signInForm.addEventListener("submit", async event => {
     } finally {
         submit.disabled = false;
         submit.textContent = "Sign in";
+    }
+});
+
+document.getElementById("openPasswordResetRequest").addEventListener("click", () => {
+    passwordResetRequestForm.reset();
+    passwordResetRequestForm.elements.tenantSlug.value =
+        signInForm.elements.tenantSlug.value.trim();
+    passwordResetRequestForm.elements.email.value = signInForm.elements.email.value.trim();
+    const message = document.getElementById("passwordResetRequestMessage");
+    message.textContent = "";
+    message.className = "form-message";
+    signInDialog.close();
+    passwordResetRequestDialog.showModal();
+});
+
+document.getElementById("returnToSignIn").addEventListener("click", () => {
+    passwordResetRequestDialog.close();
+    signInDialog.showModal();
+});
+
+document.getElementById("restartPasswordReset").addEventListener("click", () => {
+    passwordResetDialog.close();
+    passwordResetRequestDialog.showModal();
+});
+
+passwordResetRequestForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const submit = document.getElementById("passwordResetRequestSubmit");
+    const message = document.getElementById("passwordResetRequestMessage");
+    const formData = new FormData(passwordResetRequestForm);
+    submit.disabled = true;
+    submit.textContent = "Sending…";
+    message.textContent = "";
+    message.className = "form-message";
+
+    try {
+        const response = await fetchWithCsrf("/api/auth/password-reset/request", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                tenantSlug: formData.get("tenantSlug"),
+                email: formData.get("email")
+            })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "Could not request a reset link.");
+        message.textContent = result.message;
+        message.className = "form-message success";
+    } catch (error) {
+        message.textContent = error instanceof TypeError
+            ? "Could not reach the password reset service. Check that the application is running."
+            : error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Send reset link";
+    }
+});
+
+passwordResetForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const message = document.getElementById("passwordResetMessage");
+    if (!passwordResetToken) {
+        message.textContent = "This reset link is invalid or expired. Request another link.";
+        message.className = "form-message error";
+        return;
+    }
+
+    const formData = new FormData(passwordResetForm);
+    const newPassword = formData.get("newPassword");
+    if (newPassword !== formData.get("confirmPassword")) {
+        message.textContent = "The passwords do not match.";
+        message.className = "form-message error";
+        return;
+    }
+
+    const submit = document.getElementById("passwordResetSubmit");
+    submit.disabled = true;
+    submit.textContent = "Saving…";
+    message.textContent = "";
+    message.className = "form-message";
+    try {
+        const response = await fetchWithCsrf("/api/auth/password-reset/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: passwordResetToken, newPassword })
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(result.message || "Could not reset the password.");
+        }
+
+        passwordResetToken = null;
+        passwordResetForm.reset();
+        window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${window.location.search}`);
+        message.textContent = "Your password was reset. Sign in with your new password.";
+        message.className = "form-message success";
+        window.setTimeout(() => {
+            passwordResetDialog.close();
+            signInDialog.showModal();
+        }, 900);
+    } catch (error) {
+        message.textContent = error instanceof TypeError
+            ? "Could not reach the password reset service. Check that the application is running."
+            : error.message;
+        message.className = "form-message error";
+    } finally {
+        submit.disabled = false;
+        submit.textContent = "Save new password";
     }
 });
 
@@ -1581,4 +1861,15 @@ priceChangeForm.addEventListener("submit", async event => {
 });
 
 renderPage("overview");
+const passwordResetHash = window.location.hash;
+if (passwordResetHash.startsWith("#password-reset")) {
+    const query = passwordResetHash.split("?", 2)[1] || "";
+    passwordResetToken = new URLSearchParams(query).get("token");
+    passwordResetDialog.showModal();
+    if (!passwordResetToken) {
+        const message = document.getElementById("passwordResetMessage");
+        message.textContent = "This reset link is invalid or expired. Request another link.";
+        message.className = "form-message error";
+    }
+}
 restoreSession();

@@ -34,6 +34,7 @@ public class SubscriptionService {
     private final PlanPriceDao planPriceDao;
     private final BillingService billingService;
     private final CurrentTenantProvider currentTenantProvider;
+    private final AuditService auditService;
 
     public SubscriptionService(
             CustomerSubscriptionDao subscriptionDao,
@@ -41,13 +42,15 @@ public class SubscriptionService {
             PlanDao planDao,
             PlanPriceDao planPriceDao,
             BillingService billingService,
-            CurrentTenantProvider currentTenantProvider) {
+            CurrentTenantProvider currentTenantProvider,
+            AuditService auditService) {
         this.subscriptionDao = subscriptionDao;
         this.customerDao = customerDao;
         this.planDao = planDao;
         this.planPriceDao = planPriceDao;
         this.billingService = billingService;
         this.currentTenantProvider = currentTenantProvider;
+        this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
@@ -102,6 +105,8 @@ public class SubscriptionService {
         subscription.setNextBillingDate(periodEnd);
         CustomerSubscription savedSubscription = subscriptionDao.save(subscription);
         billingService.createInitialInvoice(savedSubscription);
+        auditService.recordUserAction(
+                "SUBSCRIPTION_CREATED", "CustomerSubscription", savedSubscription.getId());
         return toResponse(savedSubscription);
     }
 
@@ -129,7 +134,12 @@ public class SubscriptionService {
         PlanPrice price = requirePriceForPlan(tenantId, plan.getId(), request.planPriceId());
         requireEffectivePrice(tenantId, plan.getId(), price, subscription.getCurrentPeriodEnd());
         subscription.setScheduledPlanPrice(price);
-        return toResponse(subscriptionDao.save(subscription));
+        CustomerSubscription savedSubscription = subscriptionDao.save(subscription);
+        auditService.recordUserAction(
+                "SUBSCRIPTION_PRICE_CHANGE_SCHEDULED",
+                "CustomerSubscription",
+                savedSubscription.getId());
+        return toResponse(savedSubscription);
     }
 
     @Transactional
@@ -143,7 +153,12 @@ public class SubscriptionService {
         CustomerSubscription subscription = findSubscriptionForUpdate(tenantId, subscriptionId);
         requireCancelable(subscription);
         subscription.setCancelAtPeriodEnd(request.enabled());
-        return toResponse(subscriptionDao.save(subscription));
+        CustomerSubscription savedSubscription = subscriptionDao.save(subscription);
+        auditService.recordUserAction(
+                "SUBSCRIPTION_CANCEL_AT_PERIOD_END_CHANGED",
+                "CustomerSubscription",
+                savedSubscription.getId());
+        return toResponse(savedSubscription);
     }
 
     @Transactional
@@ -154,7 +169,10 @@ public class SubscriptionService {
         subscription.setStatus("CANCELED");
         subscription.setCancelAtPeriodEnd(false);
         subscription.setScheduledPlanPrice(null);
-        return toResponse(subscriptionDao.save(subscription));
+        CustomerSubscription savedSubscription = subscriptionDao.save(subscription);
+        auditService.recordUserAction(
+                "SUBSCRIPTION_CANCELED", "CustomerSubscription", savedSubscription.getId());
+        return toResponse(savedSubscription);
     }
 
     @Transactional

@@ -82,8 +82,55 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <p class="form-message" id="signInMessage" role="status" aria-live="polite"></p>
         <button class="button button-primary button-wide" id="signInSubmit" type="submit">Sign in</button>
+        <button class="dialog-link" id="openPasswordResetRequest" type="button">Forgot your password?</button>
         <p class="form-footnote">Your session is protected with secure, HttpOnly cookies.</p>
         <button class="dialog-link" id="openSignUp" type="button">New here? Create a workspace</button>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog" id="passwordResetRequestDialog" aria-labelledby="passwordResetRequestTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close password reset request">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Account access</span>
+        <h2 id="passwordResetRequestTitle">Reset your password</h2>
+        <p>Enter your workspace and account email. If they match an account, we’ll email a reset link.</p>
+    </div>
+    <form id="passwordResetRequestForm" class="sign-in-form">
+        <label for="resetTenantSlug">Workspace slug</label>
+        <input id="resetTenantSlug" name="tenantSlug" autocomplete="organization" required>
+        <label for="resetEmail">Email address</label>
+        <input id="resetEmail" name="email" type="email" autocomplete="email" required>
+        <p class="form-message" id="passwordResetRequestMessage" role="status" aria-live="polite"></p>
+        <button class="button button-primary button-wide" id="passwordResetRequestSubmit" type="submit">
+            Send reset link
+        </button>
+        <button class="dialog-link" id="returnToSignIn" type="button">Back to sign in</button>
+    </form>
+</dialog>
+
+<dialog class="sign-in-dialog" id="passwordResetDialog" aria-labelledby="passwordResetTitle">
+    <form class="dialog-close-row" method="dialog">
+        <button class="icon-button close-button" aria-label="Close password reset form">×</button>
+    </form>
+    <div class="dialog-heading">
+        <span class="eyebrow">Account access</span>
+        <h2 id="passwordResetTitle">Choose a new password</h2>
+        <p>Reset links expire and can only be used once.</p>
+    </div>
+    <form id="passwordResetForm" class="sign-in-form">
+        <label for="resetNewPassword">New password</label>
+        <input id="resetNewPassword" name="newPassword" type="password" minlength="8"
+               autocomplete="new-password" required>
+        <label for="resetConfirmPassword">Confirm new password</label>
+        <input id="resetConfirmPassword" name="confirmPassword" type="password" minlength="8"
+               autocomplete="new-password" required>
+        <p class="form-message" id="passwordResetMessage" role="status" aria-live="polite"></p>
+        <button class="button button-primary button-wide" id="passwordResetSubmit" type="submit">
+            Save new password
+        </button>
+        <button class="dialog-link" id="restartPasswordReset" type="button">Request another reset link</button>
     </form>
 </dialog>
 

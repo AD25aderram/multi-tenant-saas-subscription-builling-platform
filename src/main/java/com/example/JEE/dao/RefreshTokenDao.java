@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
@@ -20,4 +21,13 @@ public interface RefreshTokenDao extends JpaRepository<RefreshToken, UUID> {
 
     List<RefreshToken> findAllByUser_IdAndRevokedAtIsNullAndExpiresAtAfter(UUID userId, Instant now);
     int deleteAllByUser_IdAndRevokedAtIsNotNull(UUID userId);
+
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update RefreshToken refreshToken
+            set refreshToken.revokedAt = :revokedAt
+            where refreshToken.user.id = :userId and refreshToken.revokedAt is null
+            """)
+    int revokeAllByUserId(
+            @Param("userId") UUID userId, @Param("revokedAt") Instant revokedAt);
 }
