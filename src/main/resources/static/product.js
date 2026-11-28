@@ -43,7 +43,6 @@ const pageDetails = {
     integrations: {
         title: "Integrations",
         description: "Connect the tools you use to collect and manage payments.",
-        action: "Connect Stripe",
         columns: null
     }
 };
@@ -588,14 +587,16 @@ function formatPlanDate(value) {
 }
 
 function renderIntegrations() {
-    return `${heading(pageDetails.integrations.title, pageDetails.integrations.description, pageDetails.integrations.action)}
+    return `${heading(pageDetails.integrations.title, pageDetails.integrations.description)}
         <p class="page-description">Manage connections used to process and reconcile customer payments.</p>
         <div class="settings-grid">
             <article class="panel settings-card">
                 <span class="settings-icon">↗</span><h2>Stripe Connect</h2>
                 <p>Onboard your business, accept payments, and synchronize account readiness.</p>
-                <span class="page-status">Not connected</span>
-                <div style="margin-top: 14px"><button class="button button-quiet" type="button" data-not-implemented>Connect Stripe</button></div>
+                <span class="page-status" id="stripeAccountStatus">Checking connection…</span>
+                <p class="form-message" id="stripeConnectionMessage" aria-live="polite"></p>
+                <div style="margin-top: 14px"><button class="button button-quiet" type="button" data-connect-stripe>
+                    Connect Stripe</button></div>
             </article>
             <article class="panel settings-card">
                 <span class="settings-icon">⌁</span><h2>Webhook events</h2>
@@ -628,7 +629,10 @@ function renderPage(pageId) {
     sectionLabel.textContent = page.label;
     renderNavigation();
     if (activePage === "overview") content.innerHTML = renderOverview();
-    else if (activePage === "integrations") content.innerHTML = renderIntegrations();
+    else if (activePage === "integrations") {
+        content.innerHTML = renderIntegrations();
+        void loadStripeStatus();
+    }
     else if (activePage === "settings") content.innerHTML = renderSettings();
     else if (activePage === "customers") renderCustomerPage();
     else if (activePage === "plans") renderPlanPage();
@@ -851,6 +855,7 @@ function updateSessionUI(user) {
     if (activePage === "customers") void loadCustomers();
     if (activePage === "plans") void loadPlans();
     if (activePage === "subscriptions") void loadSubscriptions();
+    if (activePage === "integrations") void loadStripeStatus();
 }
 
 async function restoreSession() {
@@ -858,12 +863,122 @@ async function restoreSession() {
         let response = await fetch("/api/auth/me");
         if (response.status === 401) {
             const refreshResponse = await fetch("/api/auth/refresh", { method: "POST" });
-            if (!refreshResponse.ok) return;
-            response = await fetch("/api/auth/me");
+            if (refreshResponse.ok) response = await fetch("/api/auth/me");
         }
         if (response.ok) updateSessionUI(await response.json());
+        await handleStripeReturn();
     } catch (error) {
         console.error("Could not restore the authentication session.", error);
+    }
+}
+
+async function loadStripeStatus() {
+    const status = document.getElementById("stripeAccountStatus");
+    const message = document.getElementById("stripeConnectionMessage");
+    const button = content.querySelector("[data-connect-stripe]");
+    if (!status || !button) return;
+    if (!currentSessionUser) {
+        status.textContent = "Sign in to view your Stripe connection.";
+        button.hidden = true;
+        return;
+    }
+
+    button.hidden = currentSessionUser.user_role !== "TENANT_ADMIN";
+    message.textContent = "";
+    try {
+        const response = await fetch("/api/stripe/connect/status");
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not load Stripe status."));
+        }
+        const account = await response.json();
+        if (account.onboardingStatus === "COMPLETE" && account.chargesEnabled) {
+            status.textContent = "Connected — payments enabled";
+            button.hidden = true;
+        } else if (account.stripeAccountId) {
+            status.textContent = account.requirementsStatus === "ACTION_REQUIRED"
+                ? "More information required"
+                : "Onboarding incomplete";
+            button.textContent = "Continue Stripe onboarding";
+        } else {
+            status.textContent = "Not connected";
+            button.textContent = "Connect Stripe";
+        }
+    } catch (error) {
+        status.textContent = "Could not load connection status.";
+        message.textContent = error.message;
+        message.className = "form-message error";
+    }
+}
+
+async function connectStripe(button) {
+    if (!currentSessionUser) {
+        openSignIn();
+        return;
+    }
+    if (currentSessionUser.user_role !== "TENANT_ADMIN") {
+        window.alert("Only tenant admins can connect Stripe.");
+        return;
+    }
+
+    const message = document.getElementById("stripeConnectionMessage");
+    button.disabled = true;
+    message.textContent = "Preparing Stripe onboarding…";
+    message.className = "form-message";
+    try {
+        const response = await fetchWithCsrf("/api/stripe/connect/onboarding", {
+            method: "POST"
+        });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not start Stripe onboarding."));
+        }
+        const result = await response.json();
+        if (!result.url) throw new Error("Stripe did not return an onboarding link.");
+        window.location.assign(result.url);
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
+        button.disabled = false;
+    }
+}
+
+async function handleStripeReturn() {
+    const query = new URLSearchParams(window.location.search);
+    const stripeReturn = query.get("stripe");
+    if (stripeReturn !== "complete" && stripeReturn !== "refresh") return;
+
+    renderPage("integrations");
+    if (!currentSessionUser) {
+        document.getElementById("stripeConnectionMessage").textContent =
+            "Sign in to refresh your Stripe connection status.";
+        openSignIn();
+        return;
+    }
+
+    query.delete("stripe");
+    const queryString = query.toString();
+    window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${queryString ? `?${queryString}` : ""}`);
+    const message = document.getElementById("stripeConnectionMessage");
+    try {
+        const response = await fetchWithCsrf("/api/stripe/connect/synchronize", {
+            method: "POST"
+        });
+        if (!response.ok) {
+            throw new Error(await apiErrorMessage(response, "Could not refresh Stripe status."));
+        }
+        const account = await response.json();
+        await loadStripeStatus();
+        message.textContent = account.onboardingStatus === "COMPLETE"
+            ? "Stripe is connected and ready to accept payments."
+            : "Stripe onboarding is not complete yet. Continue onboarding to provide the remaining information.";
+        message.className = account.onboardingStatus === "COMPLETE"
+            ? "form-message success"
+            : "form-message";
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "form-message error";
     }
 }
 
@@ -1002,6 +1117,11 @@ document.getElementById("menuToggle").addEventListener("click", event => {
 });
 
 content.addEventListener("click", event => {
+    const connectStripeButton = event.target.closest("[data-connect-stripe]");
+    if (connectStripeButton) {
+        void connectStripe(connectStripeButton);
+        return;
+    }
     if (event.target.closest("[data-open-team-dialog]")) {
         if (!currentSessionUser) {
             openSignIn();
@@ -1196,6 +1316,7 @@ signInForm.addEventListener("submit", async event => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.message || "Sign-in failed.");
         updateSessionUI(result);
+        await handleStripeReturn();
         signInMessage.textContent = `Signed in successfully as ${result.user_role.replaceAll("_", " ")}.`;
         signInMessage.className = "form-message success";
         signInForm.reset();

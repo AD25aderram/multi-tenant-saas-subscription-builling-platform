@@ -117,35 +117,57 @@ billing runs, overdue status, and past-due subscriptions.
 ### 7. Stripe Connect and payment attempts
 (`StripeConnectService`, `PaymentService`)
 
-- [ ] Create onboarding links, synchronize connected-account status, and verify
+- [x] Create onboarding links, synchronize connected-account status, and verify
   that an account is ready before collecting payment.
-- [ ] Create one-time Checkout Sessions and corresponding payment attempts
+- [x] Create one-time Checkout Sessions and corresponding payment attempts
   using idempotency keys.
-- [ ] Keep payment, invoice, and subscription state transitions consistent.
-- [ ] Mock Stripe calls in tests and verify retries do not create duplicate
+- [x] Automatically queue payment-link notifications for new OPEN invoices;
+  defer them until Stripe Connect is ready.
+- [x] Keep OVERDUE invoices out of this automation; tenant-manager follow-up
+  for overdue invoices is a separate notification flow.
+- [ ] Keep payment, invoice, and subscription state transitions consistent
+  when processing verified webhook events (step 8).
+- [x] Mock Stripe calls in tests and verify retries do not create duplicate
   payment attempts.
 
 **Complete when:** account readiness, Checkout Session creation, and retry
-behavior have tests that do not require live Stripe calls.
+behavior have tests that do not require live Stripe calls. The scheduled job
+queues a payment-link notification for each new OPEN invoice once its tenant's
+Stripe account is ready. `EmailSender` is an interface only; a provider must be
+added before queued notifications are actually delivered.
 
-### 8. Webhook processing (`WebhookEventProcessor`)
+Configure `STRIPE_SECRET_KEY` for Stripe API access. The onboarding return and
+refresh URLs and Checkout success and cancel URLs can be overridden with
+`STRIPE_ONBOARDING_RETURN_URL`, `STRIPE_ONBOARDING_REFRESH_URL`,
+`STRIPE_CHECKOUT_SUCCESS_URL`, and `STRIPE_CHECKOUT_CANCEL_URL`. The Connect
+account and onboarding-link calls use Accounts v2 with Stripe collecting fees
+and losses, and provide connected accounts with the full Stripe Dashboard.
+`STRIPE_API_VERSION` overrides the API version (default
+`2026-11-18.endive`). Checkout redirects customers to separate public
+success/cancel pages, not the tenant workspace. The success page is not proof of
+payment; the signed webhook at `POST /api/stripe/webhook` updates payment and
+invoice state. Configure `STRIPE_WEBHOOK_SECRET` with the signing secret from
+the Stripe Connect webhook endpoint (or the Stripe CLI listener when testing
+locally).
 
-- [ ] Verify Stripe webhook signatures before changing payment state.
-- [ ] Record processed event IDs and handle duplicate delivery idempotently.
-- [ ] For verified success events, update payment, invoice, and subscription
-  state consistently in a transaction.
-- [ ] Handle failed or expired Checkout Sessions without creating another
-  invoice.
-- [ ] Keep the event processor independent of HTTP; the webhook controller can
-  be added later.
+### 8. Webhook processing (`StripeWebhookService`)
 
-**Complete when:** tests cover invalid signatures, duplicate events, success,
-failure, and expiry.
+- [x] Verify Stripe webhook signatures before changing payment state.
+- [x] Record processed event IDs and handle duplicate delivery idempotently.
+- [x] For verified Checkout success events, update payment and invoice state
+  consistently in a transaction.
+- [x] Handle asynchronous payment failure and expired Checkout Sessions without
+  creating another invoice.
+- [x] Expose a public webhook route that requires a valid Stripe signature.
+- [ ] Define whether paying an overdue invoice should reactivate its subscription.
+
+**Verified:** tests cover invalid signatures, duplicate delivery, and successful
+payment/invoice transitions. Add focused failure and expiry tests.
 
 ### 9. Notifications and audit
 (`NotificationService`, `EmailSender`, `AuditService`)
 
-- [ ] Define an email-sender interface so tests can use a fake or mock sender.
+- [x] Define an email-sender interface so tests can use a fake or mock sender.
 - [ ] Track notification states (`PENDING`, `SENT`, `FAILED`) and retry failed
   notifications.
 - [ ] Ensure email retries do not create invoices or payment attempts.
@@ -169,3 +191,8 @@ Every service use case above has a clear transaction boundary, enforces its
 tenant and business rules, and has tests for successful and important failure
 cases. Controllers can then remain thin: validate/map incoming data, call a
 service, and translate the result into an HTTP response.
+
+The payment flow now creates Checkout attempts and treats Stripe's verified
+webhook—not the browser return page—as the source of truth. Successful payment
+events mark the payment `SUCCEEDED` and invoice `PAID`; subscription
+reactivation rules and an email-sender provider remain follow-up work.

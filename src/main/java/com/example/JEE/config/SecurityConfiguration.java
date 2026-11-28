@@ -43,7 +43,8 @@ public class SecurityConfiguration {
                                 "/api/auth/sign-in",
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
-                                "/api/tenants/register"))
+                                "/api/tenants/register",
+                                "/api/stripe/webhook"))
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
@@ -53,12 +54,17 @@ public class SecurityConfiguration {
                                 "/product.css",
                                 "/product.js",
                                 "/favicon.ico",
+                                "/payment/success",
+                                "/payment/cancelled",
+                                "/payment-success.html",
+                                "/payment-cancelled.html",
                                 "/error",
                                 "/api/auth/sign-in",
                                 "/api/auth/refresh",
                                 "/api/auth/logout",
                                 "/api/auth/csrf",
-                                "/api/tenants/register")
+                                "/api/tenants/register",
+                                "/api/stripe/webhook")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/users")
                         .hasRole("TENANT_ADMIN")
@@ -81,6 +87,11 @@ public class SecurityConfiguration {
                                 "/api/subscriptions/*/price",
                                 "/api/subscriptions/*/cancel-at-period-end")
                         .hasRole("TENANT_MANAGER")
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/stripe/connect/onboarding",
+                                "/api/stripe/connect/synchronize")
+                        .hasRole("TENANT_ADMIN")
                         .anyRequest()
                         .authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer

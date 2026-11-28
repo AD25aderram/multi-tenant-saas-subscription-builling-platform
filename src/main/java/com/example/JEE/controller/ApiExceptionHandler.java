@@ -4,6 +4,7 @@ import com.example.JEE.services.exception.BusinessConflictException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
 import com.example.JEE.services.exception.InvalidCredentialsException;
+import com.example.JEE.integration.stripe.StripeIntegrationException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +35,12 @@ public class ApiExceptionHandler {
     public ResponseEntity<Map<String, String>> handleNotFound(
             BusinessResourceNotFoundException exception) {
         return response(HttpStatus.NOT_FOUND, exception.getMessage());
+    }
+
+    @ExceptionHandler(StripeIntegrationException.class)
+    public ResponseEntity<Map<String, String>> handleStripeIntegrationFailure(
+            StripeIntegrationException exception) {
+        return response(HttpStatus.BAD_GATEWAY, exception.getMessage());
     }
 
     private ResponseEntity<Map<String, String>> response(HttpStatus status, String message) {

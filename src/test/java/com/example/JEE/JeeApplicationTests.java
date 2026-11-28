@@ -8,11 +8,14 @@ import com.example.JEE.entity.PlanPrice;
 import com.example.JEE.entity.Customer;
 import com.example.JEE.entity.CustomerSubscription;
 import com.example.JEE.entity.Invoice;
+import com.example.JEE.entity.Payment;
+import com.example.JEE.entity.TenantPaymentAccount;
 import com.example.JEE.entity.AuditLog;
 import com.example.JEE.entity.UserRole;
 import com.example.JEE.entity.UserRoleId;
 import com.example.JEE.dao.AuditLogDao;
 import com.example.JEE.dao.InvoiceDao;
+import com.example.JEE.dao.PaymentDao;
 import com.example.JEE.dto.TenantSignUpRequest;
 import com.example.JEE.dto.TenantSignUpResult;
 import com.example.JEE.dto.UserSignInRequest;
@@ -26,6 +29,7 @@ import com.example.JEE.services.AuthenticatedSession;
 import com.example.JEE.services.JwtTokenService;
 import com.example.JEE.services.SubscriptionService;
 import com.example.JEE.services.BillingService;
+import com.example.JEE.services.PaymentAttemptStore;
 import com.example.JEE.services.exception.InvalidCredentialsException;
 import com.example.JEE.services.exception.BusinessResourceNotFoundException;
 import com.example.JEE.services.exception.BusinessRuleViolationException;
@@ -50,12 +54,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
 
 import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import com.example.JEE.integration.stripe.StripeGateway.CheckoutSession;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -68,18 +77,23 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 class JeeApplicationTests {
 	private static final String TEST_JWT_SECRET = generateJwtSecret();
+	private static final String TEST_STRIPE_WEBHOOK_SECRET = "whsec_test_only";
 
 	@DynamicPropertySource
 	static void configureAuthenticationProperties(DynamicPropertyRegistry registry) {
 		registry.add("app.auth.jwt.secret", () -> TEST_JWT_SECRET);
 		registry.add("app.auth.cookies.secure", () -> false);
+		registry.add("app.stripe.webhook-secret", () -> TEST_STRIPE_WEBHOOK_SECRET);
 	}
 
 	@Autowired
@@ -118,6 +132,12 @@ class JeeApplicationTests {
 	@Autowired
 	private InvoiceDao invoiceDao;
 
+	@Autowired
+	private PaymentDao paymentDao;
+
+	@Autowired
+	private PaymentAttemptStore paymentAttemptStore;
+
 	private static String generateJwtSecret() {
 		byte[] secret = new byte[32];
 		new SecureRandom().nextBytes(secret);
@@ -137,6 +157,33 @@ class JeeApplicationTests {
 
 	@Test
 	void contextLoads() {
+	}
+
+	@Test
+	void stripeCheckoutReturnRoutesArePublic() throws Exception {
+		mockMvc.perform(get("/payment/success").param("session_id", "cs_test_example"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(header().string("Location", "/payment-success.html"));
+
+		mockMvc.perform(get("/payment/cancelled"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(header().string("Location", "/payment-cancelled.html"));
+
+		mockMvc.perform(get("/payment-success.html"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("Payment submitted")));
+		mockMvc.perform(get("/payment-cancelled.html"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(containsString("Checkout was cancelled")));
+	}
+
+	@Test
+	void stripeWebhookRejectsInvalidSignatures() throws Exception {
+		mockMvc.perform(post("/api/stripe/webhook")
+						.header("Stripe-Signature", "t=1,v1=invalid")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{}"))
+				.andExpect(status().isBadRequest());
 	}
 
 	@Test
@@ -1275,7 +1322,7 @@ class JeeApplicationTests {
 
 	@Test
 	@Transactional
-	void createsInitialAndRenewalInvoicesIdempotentlyAndMarksOverdue() {
+	void createsInitialAndRenewalInvoicesIdempotentlyAndMarksOverdue() throws Exception {
 		Instant now = Instant.now();
 		Instant periodStart = now.minus(45, ChronoUnit.DAYS);
 		Instant periodEnd = now.minus(15, ChronoUnit.DAYS);
@@ -1337,6 +1384,11 @@ class JeeApplicationTests {
 		assertEquals(1, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
 				subscription.getId()).size());
 		assertEquals(initialInvoice.getId(), billingService.createInitialInvoice(subscription).getId());
+		var paymentAttempt =
+				paymentAttemptStore.reserve(tenant.getId(), initialInvoice.getId());
+		assertNotNull(paymentAttempt.paymentId());
+		assertTrue(paymentDao.findByTenant_IdAndId(
+				tenant.getId(), paymentAttempt.paymentId()).isPresent());
 
 		billingService.processHourlyBilling(now);
 		assertEquals(2, invoiceDao.findAllBySubscription_IdOrderByPeriodStartAsc(
@@ -1359,6 +1411,62 @@ class JeeApplicationTests {
 		billingService.processHourlyBilling(now);
 		assertEquals("OVERDUE", renewalInvoice.getStatus());
 		assertEquals("PAST_DUE", subscription.getStatus());
+
+		TenantPaymentAccount tenantPaymentAccount = new TenantPaymentAccount();
+		tenantPaymentAccount.setTenant(tenant);
+		tenantPaymentAccount.setStripeAccountId("acct_webhook_test");
+		entityManager.persist(tenantPaymentAccount);
+		entityManager.flush();
+
+		var renewalPaymentAttempt =
+				paymentAttemptStore.reserve(tenant.getId(), renewalInvoice.getId());
+		String checkoutSessionId = "cs_test_" + UUID.randomUUID().toString().replace("-", "");
+		paymentAttemptStore.attachCheckoutSession(
+				tenant.getId(),
+				renewalPaymentAttempt.paymentId(),
+				new CheckoutSession(
+						checkoutSessionId,
+						"https://checkout.stripe.test/session",
+						Instant.now().plus(1, ChronoUnit.HOURS)));
+
+		String eventPayload = """
+				{"id":"evt_%s","type":"checkout.session.completed","created":%d,
+				 "account":"acct_webhook_test","data":{"object":{"id":"%s",
+				 "payment_status":"paid","amount_total":2500,"currency":"usd",
+				 "payment_intent":"pi_test_%s"}}}
+				""".formatted(
+				UUID.randomUUID().toString().replace("-", ""),
+				Instant.now().getEpochSecond(),
+				checkoutSessionId,
+				UUID.randomUUID().toString().replace("-", ""));
+		String signatureHeader = signedStripeWebhookHeader(eventPayload);
+
+		mockMvc.perform(post("/api/stripe/webhook")
+						.header("Stripe-Signature", signatureHeader)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventPayload))
+				.andExpect(status().isOk());
+		mockMvc.perform(post("/api/stripe/webhook")
+						.header("Stripe-Signature", signatureHeader)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(eventPayload))
+				.andExpect(status().isOk());
+
+		Payment completedPayment = paymentDao.findByTenant_IdAndId(
+				tenant.getId(), renewalPaymentAttempt.paymentId()).orElseThrow();
+		assertEquals("SUCCEEDED", completedPayment.getStatus());
+		assertEquals("PAID", renewalInvoice.getStatus());
+		assertNotNull(renewalInvoice.getPaidAt());
+	}
+
+	private static String signedStripeWebhookHeader(String payload) throws Exception {
+		long timestamp = Instant.now().getEpochSecond();
+		Mac mac = Mac.getInstance("HmacSHA256");
+		mac.init(new SecretKeySpec(
+				TEST_STRIPE_WEBHOOK_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+		byte[] signature = mac.doFinal(
+				(timestamp + "." + payload).getBytes(StandardCharsets.UTF_8));
+		return "t=" + timestamp + ",v1=" + HexFormat.of().formatHex(signature);
 	}
 
 }

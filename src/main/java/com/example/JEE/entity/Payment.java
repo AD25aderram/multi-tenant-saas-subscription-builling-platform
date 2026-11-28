@@ -20,10 +20,10 @@ public class Payment {
     @Column(name="amount_minor", nullable=false) private long amountMinor;
     @Column(nullable=false, length=3) private String currency;
     @Column(nullable=false, length=20) private String status = "PENDING";
-    @Column(name="stripe_checkout_session_id", nullable=false, unique=true, length=100) private String stripeCheckoutSessionId;
+    @Column(name="stripe_checkout_session_id", unique=true, length=100) private String stripeCheckoutSessionId;
     @Column(name="stripe_payment_intent_id", unique=true, length=100) private String stripePaymentIntentId;
     @Column(name="checkout_url", columnDefinition="text") private String checkoutUrl;
-    @Column(name="expires_at", nullable=false) private Instant expiresAt;
+    @Column(name="expires_at") private Instant expiresAt;
     @Column(name="paid_at") private Instant paidAt;
     @Column(name="failure_reason", length=255) private String failureReason;
     @Column(name="idempotency_key", nullable=false, unique=true, length=100) private String idempotencyKey;

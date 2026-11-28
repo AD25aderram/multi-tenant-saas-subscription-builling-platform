@@ -20,6 +20,23 @@ public interface InvoiceDao extends JpaRepository<Invoice, UUID> {
     List<Invoice> findAllBySubscription_IdOrderByPeriodStartAsc(UUID subscriptionId);
     boolean existsByTenant_IdAndInvoiceNumber(UUID tenantId, String invoiceNumber);
 
+    @Query("""
+            select i.tenant.id as tenantId, i.id as invoiceId
+            from Invoice i
+            join i.tenant tenant
+            join tenant.paymentAccount account
+            where i.status = 'OPEN'
+              and i.totalMinor > 0
+              and account.onboardingStatus = 'COMPLETE'
+              and account.chargesEnabled = true
+              and not exists (
+                  select n.id from Notification n
+                  where n.invoice.id = i.id and n.type = 'PAYMENT_LINK'
+              )
+            order by i.createdAt
+            """)
+    List<PaymentLinkCandidate> findOpenInvoicesAwaitingPaymentLink();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Invoice i where i.status = :status and i.dueDate <= :now")
     List<Invoice> findDueForStatusForUpdate(
@@ -31,4 +48,9 @@ public interface InvoiceDao extends JpaRepository<Invoice, UUID> {
     Optional<Invoice> findByTenantIdAndInvoiceIdForUpdate(
             @Param("tenantId") UUID tenantId,
             @Param("invoiceId") UUID invoiceId);
+
+    interface PaymentLinkCandidate {
+        UUID getTenantId();
+        UUID getInvoiceId();
+    }
 }
