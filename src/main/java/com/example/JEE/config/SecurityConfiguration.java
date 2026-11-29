@@ -51,8 +51,7 @@ public class SecurityConfiguration {
                         .requestMatchers(
                                 "/",
                                 "/index.html",
-                                "/product.css",
-                                "/product.js",
+                                "/assets/**",
                                 "/favicon.ico",
                                 "/payment/success",
                                 "/payment/cancelled",
@@ -118,7 +117,8 @@ public class SecurityConfiguration {
     private BearerTokenResolver accessTokenCookieResolver() {
         return request -> {
             String path = request.getRequestURI();
-            if (path.equals("/api/auth/sign-in")
+            if (path.startsWith("/assets/")
+                    || path.equals("/api/auth/sign-in")
                     || path.equals("/api/auth/refresh")
                     || path.equals("/api/auth/logout")
                     || path.equals("/api/auth/csrf")

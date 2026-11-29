@@ -1,21 +1,25 @@
 <!doctype html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex,nofollow">
-    <title>Payment submitted</title>
-    <style>
-        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f5f7fb; color: #17233c; font: 16px/1.6 system-ui, sans-serif; }
-        main { width: min(520px, calc(100% - 40px)); padding: 36px; border-radius: 16px; background: white; box-shadow: 0 12px 40px #17233c14; }
-        h1 { margin-top: 0; font-size: 28px; }
-        p { color: #5d687c; }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Payment submitted | Billflow</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#062E38;color:#10252B;font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+main{box-sizing:border-box;width:min(480px,calc(100% - 32px));padding:40px;border-radius:14px;background:#fff}
+h1{margin:20px 0 8px;font-size:26px;line-height:1.25}
+p{margin:0;color:#4D636A}
+.mark{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:#E1F2E8;color:#14633C}
+small{display:block;margin-top:28px;color:#4D636A;font-size:13px}
+</style>
 </head>
 <body>
 <main>
-    <h1>Payment submitted</h1>
-    <p>Thank you. You can close this page. The business you paid will confirm your payment.</p>
+<div class="mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+<h1>Payment submitted</h1>
+<p>Thank you. You can close this page. The business you paid will confirm your payment.</p>
+<small>Payments are processed by Stripe. Billflow never sees your card details.</small>
 </main>
 </body>
 </html>
